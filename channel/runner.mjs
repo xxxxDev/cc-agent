@@ -497,8 +497,10 @@ const child=spawn(claude.path,args,{cwd:config.cwd,env,stdio:'inherit'});
 child.on('error',e=>{bridge(config,'error',{message:e.message}).finally(()=>process.exit(1));});
 // How it ended goes with it, for the agent monitor: the exit code or the signal that ended it,
 // and the last lines on its screen, read while this pane is still there.
+// With it the launch it belongs to: one started since is not marked as failed by it.
+let ended='',fault=null;
 child.on('exit',(code,signal)=>{let screen='';try{const pane=paneOf();if(pane)screen=execFileSync('tmux',['-L',tmuxSocket,'capture-pane',...platform.CAPTURE,pane,'-S','-40'],{encoding:'utf8',timeout:2000}).slice(-4000);}catch{}
- bridge(config,'error',{message:`Claude 程序已結束（${signal||code}）。請確認訂閱登入與 Channels 設定。`,...(Number.isInteger(code)?{code}:{}),...(signal?{signal}:{}),...(screen?{screen}:{})}).finally(()=>process.exit(code||0));});
+ bridge(config,'error',{launchId:config.launchId,...(ended?{runner:ended}:{}),...(fault?{fault:fault.text}:{}),message:`Claude 程序已結束（${signal||code}）。請確認訂閱登入與 Channels 設定。`,...(Number.isInteger(code)?{code}:{}),...(signal?{signal}:{}),...(screen?{screen}:{})},ended?{timeout:2000}:undefined).finally(()=>process.exit(code||0));});
 
 // Accept only our generated workspace and
 // this exact locally-authored executive channel notice, never arbitrary prompts.
@@ -519,5 +521,18 @@ const watch=consentWatcher({cwd:config.cwd,addedDirs:full?[]:[...new Set([...all
 const look=()=>{try{watch();}catch{}};
 const startup=setInterval(()=>{if(Date.now()>startupDeadline){clearInterval(startup);return;}look();},1000);
 const later=setInterval(()=>{if(Date.now()>startupDeadline)look();},3000);
-const pulse=setInterval(()=>bridge(config,'heartbeat').then(r=>{channelQuietMs=Number(r?.channelQuietMs)||0;}).catch(()=>{channelQuietMs=0;}),5000);
-for(const sig of ['SIGTERM','SIGINT','SIGHUP'])process.on(sig,()=>{clearInterval(pulse);clearInterval(later);child.kill('SIGTERM');});
+// An error nothing caught no longer takes Claude down with this program: it is told with the next
+// heartbeat, for the agent monitor, and Claude goes on. Only from here on: before
+// Claude is started, an error still ends the launch. One while ending (the window gone under a
+// write) is no news.
+let faults=0;
+process.on('uncaughtException',e=>{if(ended)return;fault={text:new Date().toISOString()+' '+String(e?.stack||e).slice(0,1400),count:++faults};});
+process.on('unhandledRejection',e=>{if(ended)return;fault={text:new Date().toISOString()+' '+String(e?.stack||e).slice(0,1400),count:++faults};});
+// How this program itself ended is kept in the control folder, where CC Agent reads it once the
+// session is gone: a signal (its tmux window closed, SIGHUP) or an exit. Nothing
+// there: it was killed outright, or ended before this.
+const keepEnd=how=>{if(ended)return;ended=how;try{writeFresh(path.join(controlDir,'runner-end.json'),JSON.stringify({launchId:config.launchId,how,at:new Date().toISOString(),...(fault?{fault:fault.text}:{})}));}catch{}};
+process.on('exit',code=>keepEnd('exit '+code));
+let toldFaults=0;
+const pulse=setInterval(()=>{const told=faults>toldFaults?fault:null;if(told)toldFaults=told.count;bridge(config,'heartbeat',told?{fault:told}:undefined).then(r=>{channelQuietMs=Number(r?.channelQuietMs)||0;}).catch(()=>{if(told&&toldFaults===told.count)toldFaults=told.count-1;channelQuietMs=0;});},5000);
+for(const sig of ['SIGTERM','SIGINT','SIGHUP'])process.on(sig,()=>{keepEnd(sig);clearInterval(pulse);clearInterval(later);child.kill('SIGTERM');});

@@ -142,8 +142,27 @@ const STARTUP_SLOW_MS=15*60000;
 // How long a message just handed to Claude may be missing from its transcript
 // before a turn ending without it counts it unanswered.
 const ARRIVING_MS=10000;
-const SESSION_RECHECK_MS=15000,sessionSeenAt=new WeakMap(),tmuxSlowAt=new WeakMap();
+const SESSION_RECHECK_MS=15000,sessionSeenAt=new WeakMap(),tmuxSlowAt=new WeakMap();let slowAnswers=0;
 const monitor=require('./agentMonitor');
+// How the runner said it ended (channel/runner.mjs runner-end.json), for the monitor; none is a
+// runner killed outright, ended before it could say, or started before this was kept. A plain
+// small file only, read on one descriptor: a full-access agent can write there too.
+function runnerEnd(c,g){
+ try{
+  const fd=fs.openSync(path.join(controlDir(c,g),'runner-end.json'),fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0)|(fs.constants.O_NONBLOCK||0));
+  let d;
+  try{
+   if(!fs.fstatSync(fd).isFile())return {runnerEnd:'unreadable'};
+   const buf=Buffer.alloc(8193),n=fs.readSync(fd,buf,0,8193,0);
+   if(n>8192)return {runnerEnd:'unreadable'};
+   d=JSON.parse(buf.toString('utf8',0,n));
+  }finally{fs.closeSync(fd);}
+  const t=v=>typeof v==='string'?v:'';
+  // An earlier launch's, written as this one started, says nothing of this one.
+  if(!g.launchId||d.launchId!==g.launchId)return {runnerEnd:'none'};
+  return {runnerEnd:t(d.how).slice(0,40),runnerEndAt:t(d.at).slice(0,30),...(t(d.fault)?{runnerFault:t(d.fault).slice(0,1500)}:{})};
+ }catch(e){return {runnerEnd:e.code==='ENOENT'?'none':'unreadable'};}
+}
 function reconcile(c,{fresh=false}={}) {
  if(!c||c.archived||c.mode!=='claude')return c;
  const g=active(c);
@@ -166,10 +185,10 @@ function reconcile(c,{fresh=false}={}) {
   // Only tmux's own answer (exit 1: no such session, or no server) means gone. A tmux too slow
   // to answer in time, on a computer under heavy load, is not knowing: asked again on the next
   // check, never taken offline for it.
-  if(e.status!==1&&e.code!=='ENOENT'){if(!(tmuxSlowAt.get(g)>Date.now()-60000)){tmuxSlowAt.set(g,Date.now());monitor.event('tmux-slow',c,g,{error:String(e.code||e.signal||e.message).slice(0,80)});}return c;}
+  if(e.status!==1&&e.code!=='ENOENT'){const told=tmuxSlowAt.get(g)>Date.now()-60000;if(!told)tmuxSlowAt.set(g,Date.now());slowAnswers++;if(!told){monitor.event('tmux-slow',c,g,{error:String(e.code||e.signal||e.message).slice(0,80)});}return c;}
  }
  // The session is gone: what its hooks wrote is read (its spool's task is woken).
- monitor.event('session-gone',c,g);
+ monitor.event('session-gone',c,g,runnerEnd(c,g));
  wakeScope(c,g);
  sessionSeenAt.delete(g);permissions.cancel(g);g.compacting=false;g.compactPending=false;g.manualCompact=false;g.phase='error';g.ready=false;g.heartbeat=0;wakeFailed(c,g);
  g.lastError='Claude session 已中斷（例如重開機後），請重新連線。';save(c);
@@ -618,7 +637,8 @@ function launch(c) {
  // Its own chat's attachments, readable where it runs scoped (a file the owner sent could not be opened).
  const attachDir=attachments.directory(stateRoot,c);fs.mkdirSync(attachDir,{recursive:true,mode:0o700});
  // Only these keys: channel/runner.mjs refuses any unsupported launch key.
- const config={quietStart:c.mode==='claude'&&!quietOff(c)&&process.env.CC_AGENT_QUIET_START!=='0',tmuxSocket,...(platform.isWin?{tmux:g.tmux}:{}),agentStarter:agentStarter(c),peerSend:peerToolsFor(c),reference:referenceDir(c),attachments:attachDir,conversationId:c.id,sessionId:g.sessionId,token:g.token,generation:g.number,server:'http://127.0.0.1:'+require('./siteConfig').servicePort(),root:ROOT,dataRoots:[...new Set([ROOT,stateRoot,process.env.DB_DIR].filter(Boolean).map(p=>path.resolve(p)))],cwd:dir,resume:g.number===1&&!!c.resumeSessionId,memory:c.memory,profile:agentProfile.profile(c),model,effort:agentProfile.profile(c).effort,handoff:c.handoff||null,access,...(subagentsApply(c)&&Object.keys(subagentEnv(c)).length?{subagentEnv:subagentEnv(c)}:{}),...(autoCompactApply(c)&&Object.keys(autoCompactEnv(c)).length?{autoCompactEnv:autoCompactEnv(c)}:{}),contextStatus:true};
+ const launchId=randomUUID();
+ const config={launchId,quietStart:c.mode==='claude'&&!quietOff(c)&&process.env.CC_AGENT_QUIET_START!=='0',tmuxSocket,...(platform.isWin?{tmux:g.tmux}:{}),agentStarter:agentStarter(c),peerSend:peerToolsFor(c),reference:referenceDir(c),attachments:attachDir,conversationId:c.id,sessionId:g.sessionId,token:g.token,generation:g.number,server:'http://127.0.0.1:'+require('./siteConfig').servicePort(),root:ROOT,dataRoots:[...new Set([ROOT,stateRoot,process.env.DB_DIR].filter(Boolean).map(p=>path.resolve(p)))],cwd:dir,resume:g.number===1&&!!c.resumeSessionId,memory:c.memory,profile:agentProfile.profile(c),model,effort:agentProfile.profile(c).effort,handoff:c.handoff||null,access,...(subagentsApply(c)&&Object.keys(subagentEnv(c)).length?{subagentEnv:subagentEnv(c)}:{}),...(autoCompactApply(c)&&Object.keys(autoCompactEnv(c)).length?{autoCompactEnv:autoCompactEnv(c)}:{}),contextStatus:true};
  const control=controlDir(c,g);fs.mkdirSync(control,{recursive:true,mode:0o700});
  // The launch files live in the control folder, outside what the agent can write; copies
  // of them in its workspace (where Claude Code would read a .mcp.json) are removed.
@@ -626,6 +646,8 @@ function launch(c) {
  // Written to a new file and renamed into place, so a link made to an earlier copy
  // never sees this one.
  const configPath=path.join(control,'runtime.json');writeFresh(configPath,JSON.stringify(config));
+ // What an earlier runner said of its end is not this one's.
+ fs.rmSync(path.join(control,'runner-end.json'),{force:true});
  const quote=platform.paneQuote;
  try {
   execFileSync('tmux',['-L',tmuxSocket,'has-session','-t',g.tmux],{stdio:'ignore',timeout:2000});
@@ -635,6 +657,8 @@ function launch(c) {
   // A pane takes PATH from this tmux client and everything else from the tmux
   // server's global environment, which is this client's if it is the one that
   // starts the server. Hand it the agent allowlist, not the service's secrets.
+  // Before it: one that answers too late may still have started the session.
+  g.launchId=launchId;
   execFileSync('tmux',['-L',tmuxSocket,'new-session','-d','-s',g.tmux,'-c',dir,quote(process.execPath)+' '+quote(path.join(ROOT,'channel/runner.mjs'))+' '+quote(configPath)],{timeout:5000,env:agentEnv()});
   delete c.pausedByOwner;
   // Started: no longer waiting for a first message (a failed start keeps it waiting).
@@ -2210,6 +2234,8 @@ const POSTCOMPACT_WAIT_MS=4000;
 const BRIDGE_ACTIONS=new Set(['channel-off','hook-check','plugin-check','bootstrap','poll','schedule-propose','schedule-update','schedule-remove','schedule-list','permission-request','permission-ack','post','checklists','checklist','group-post','ready','reply','memory','describe','history','precompact','postcompact','result','failure','error','starting','heartbeat','peer-agents','peer-send','peer-status','starter-agents','starter-start','starter-restart','report-explain']);
 function bridge(c,action,data={}) {
  if(typeof action!=='string'||!BRIDGE_ACTIONS.has(action))throw error('Unknown bridge action',404);
+ // Claude of an earlier launch ending late says nothing of the one that runs now.
+ if(action==='error'&&typeof data.launchId==='string'&&active(c).launchId&&data.launchId!==active(c).launchId){monitor.event('claude-exited-earlier',c,active(c),{message:String(data.message||'').slice(0,300)});return {ok:true};}
  const g=active(c);g.heartbeat=Date.now();
  // When the channel last asked for messages (reviveSilentChannels): the runner's own
  // heartbeat goes on while the channel is gone. The first poll after a revive is saved,
@@ -2658,10 +2684,11 @@ function bridge(c,action,data={}) {
   // The login is gone: a card at the foot of the chat, and a push.
   if(data.error==='authentication_failed'&&usesClaudeLogin(c)){g.lastError='';addLoginCard(c,{failed:true,retry:unanswered});}
  }
- else if(action==='error'){monitor.event('claude-exited',c,g,{message:String(data.message||'').slice(0,300),...(Number.isInteger(data.code)?{code:data.code}:{}),...(typeof data.signal==='string'?{signal:data.signal.slice(0,20)}:{}),...(typeof data.screen==='string'?{screen:data.screen.slice(-4000)}:{})});permissions.cancel(g);g.phase='error';g.ready=false;wakeFailed(c,g);g.lastError=String(data.message||'Claude 已離線').slice(0,1000);}
+ else if(action==='error'){monitor.event('claude-exited',c,g,{...(typeof data.runner==='string'?{runnerEnd:data.runner.slice(0,40)}:{}),...(typeof data.fault==='string'?{runnerFault:data.fault.slice(0,1500)}:{}),message:String(data.message||'').slice(0,300),...(Number.isInteger(data.code)?{code:data.code}:{}),...(typeof data.signal==='string'?{signal:data.signal.slice(0,20)}:{}),...(typeof data.screen==='string'?{screen:data.screen.slice(-4000)}:{})});permissions.cancel(g);g.phase='error';g.ready=false;wakeFailed(c,g);g.lastError=String(data.message||'Claude 已離線').slice(0,1000);}
  else if(action==='starting'){g.phase='starting';g.startedAt=Date.now();}
  else if(action==='channel-off')channelOff(c);
  else if(action==='heartbeat'){
+  if(typeof data.fault?.text==='string')monitor.event('runner-fault',c,g,{error:data.fault.text.slice(0,1500),count:Number.isInteger(data.fault.count)?data.fault.count:1});
   // A heartbeat is only "still alive", and memory is what answers that while the
   // service runs; persisting it rewrote this owner's whole file every five seconds
   // per agent. Nothing here is worth a disk write unless the compact watchdog
@@ -3670,13 +3697,17 @@ function resendUnreceived({now=Date.now()}={}){
  return sent;
 }
 setInterval(()=>{try{resendUnreceived();}catch(e){console.error('delivery check: '+e.message);}},30_000).unref();
-// Once a minute, for the agent monitor: every agent that is meant to be running.
+// Once a minute, for the agent monitor: every agent that is meant to be running. One with no
+// heartbeat for a minute has its session looked for here: only an open page did, and an agent that
+// had ended sat as connected with nobody looking.
 function monitorSample(now=Date.now()){
- const agents=[];
+ // A tmux too slow to answer holds this service up: one such answer is enough for this minute.
+ const agents=[];let slow=false;
  for(const c of state.conversations){
   if(c.archived||c.mode!=='claude')continue;
   const g=active(c);
   if(!g?.launchedAt||g.phase==='stopped')continue;
+  if(['ready','busy','handing-off'].includes(g.phase)&&g.heartbeat<=now-STALE_MS&&!slow)try{const was=slowAnswers;reconcile(c);slow=slowAnswers>was;}catch(e){console.error(`session check for ${c.id}: ${e.message}`);}
   agents.push({agent:c.id.slice(0,8),title:c.title,phase:g.phase,ready:!!g.ready,
    heartbeatAgeS:g.heartbeat?Math.round((now-g.heartbeat)/1000):null,pollAgeS:g.lastPoll?Math.round((now-g.lastPoll)/1000):null,
    handed:c.messages.filter(m=>m.delivery==='delivered').length,queued:c.messages.filter(m=>m.delivery==='queued').length,
