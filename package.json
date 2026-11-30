@@ -49,7 +49,7 @@
   "engines": {
     "node": ">=22.12.0"
   },
-  "version": "2026.11.26",
+  "version": "2026.11.30",
   "optionalDependencies": {
     "node-datachannel": "0.33.6"
   }
