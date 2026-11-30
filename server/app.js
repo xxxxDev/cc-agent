@@ -173,6 +173,8 @@ app.use('/api', (req, res, next) => {
       role: req.role,
       hasSessionCookie: Boolean(req.cookies?.session_id),
       ip: resolveClientIp(req),
+      // By the direct link (directLink.js); a label only, a caller on this machine could set it too.
+      ...(req.headers['cdn-loop'] === 'cc-agent-direct' ? { via: 'direct' } : {}),
     };
     // A request from someone not signed in is budgeted: anyone can send those.
     (!req.username ? auditRefused : audit)(entry);

@@ -4,6 +4,7 @@
 // app away or a network changes, is dropped and opened again.
 // The server pings every 14 s.
 const QUIET_MS = 30000;
+import {startDirect, directSignal, stopDirect} from './directLink.js';
 // Whether a page counts as in use: the installed app whenever it is
 // open; a browser tab unless it has been in the background for 10 minutes or in
 // front with no mouse, keyboard or touch for 15. A page in use keeps its line open
@@ -15,7 +16,7 @@ export function isPresent({standalone, visible, now, lastInput, hiddenSince}) {
 }
 
 // tracksPresence: the page reports whether it is in use and in sight (every signed-in page).
-export function openLiveUpdates({onChanged = () => {}, onBuild = () => {}, onSignedOut = () => {}, scope = globalThis, tracksPresence = () => false} = {}) {
+export function openLiveUpdates({onChanged = () => {}, onBuild = () => {}, onSignedOut = () => {}, scope = globalThis, direct = scope === globalThis, tracksPresence = () => false} = {}) {
   let socket = null, open = false, closed = false, retry = 0, timer = null, lastHeard = 0, lastView = null;
   let lastInput = Date.now(), hiddenSince = null, lastPresence = '';
   const visible = () => scope.document?.visibilityState !== 'hidden';
@@ -55,10 +56,13 @@ export function openLiveUpdates({onChanged = () => {}, onBuild = () => {}, onSig
       let msg; try { msg = JSON.parse(event.data); } catch { return; }
       if (msg.type === 'changed') onChanged();
       else if ((msg.type === 'hello' || msg.type === 'version') && typeof msg.buildId === 'string') onBuild(msg.buildId);
+      // The direct link is offered once the server has said hello (directLink.js).
+      if (msg.type === 'hello' && direct) startDirect(m => { if (socket === next && open) next.send(JSON.stringify(m)); });
+      else if (typeof msg.type === 'string' && msg.type.startsWith('rtc-')) directSignal(msg);
     };
     // 4401: the server ended it because this sign-in is gone; the page asks who it is
     // (onSignedOut) instead of reconnecting.
-    next.onclose = (event) => { if (socket !== next) return; socket = null; open = false; if (event?.code === 4401) { onSignedOut(); return; } later(); };
+    next.onclose = (event) => { if (socket !== next) return; socket = null; open = false; if (direct) stopDirect(); if (event?.code === 4401) { onSignedOut(); return; } later(); };
     next.onerror = () => {};
   }
   const watchdog = scope.setInterval(() => {
@@ -102,6 +106,7 @@ export function openLiveUpdates({onChanged = () => {}, onBuild = () => {}, onSig
       scope.document?.removeEventListener?.('visibilitychange', onVisible);
       for (const name of INPUTS) scope.removeEventListener?.(name, onInput, {capture: true});
       socket?.close(); socket = null;
+      if (direct) stopDirect();
     },
   };
 }

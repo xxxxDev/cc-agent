@@ -2,6 +2,8 @@
 // /api request that lacks one (server/middlewares/requestGuards.js), and every
 // unsafe method has to echo it back in this header. This module is the single
 // fetch client for mutations and deliberately has no Vue/browser-startup side effects.
+import { directCall } from './directLink.js';
+
 const UNSAFE_METHOD = /^(?:POST|PUT|PATCH|DELETE)$/i;
 
 function csrfToken() {
@@ -9,19 +11,49 @@ function csrfToken() {
   return match ? decodeURIComponent(match[1]) : '';
 }
 
+// By the direct link when it is open (directLink.js), else by fetch. Only the
+// plain calls go that way: a method, JSON headers, a string body and a signal.
+// A read goes the usual way at least every half hour: the browser's sign-in cookie is renewed
+// only by an answer it receives itself (authController touchActivity), never one by the link.
+const COOKIE_RENEW_MS = 30 * 60_000;
+let lastFetchAt = Date.now();
+async function viaDirect(endpoint, options, headers) {
+  if (Object.keys(options).some((key) => !['method', 'body', 'headers', 'signal'].includes(key))) return null;
+  if (!UNSAFE_METHOD.test(options.method || 'GET') && Date.now() - lastFetchAt > COOKIE_RENEW_MS) return null;
+  const asked = directCall(endpoint, { method: options.method || 'GET', headers, body: options.body, signal: options.signal });
+  if (!asked) return null;
+  try {
+    const r = await asked;
+    // Not signed in by the link's sign-in (the socket's): asked again with the browser's own.
+    if (r.status === 401) return null;
+    return { ok: r.status >= 200 && r.status < 300, status: r.status, text: r.text };
+  } catch (error) {
+    // Never sent, or a read lost on the way: asked again the usual way. A change the link
+    // lost after sending may have been made, so it fails as a lost fetch would.
+    if (error?.notSent || (error?.lostAfterSending && !UNSAFE_METHOD.test(options.method || 'GET'))) return null;
+    throw error;
+  }
+}
+
 export async function api(endpoint, options = {}) {
   const method = options.method || 'GET';
-  const res = await fetch(`/api${endpoint}`, {
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(UNSAFE_METHOD.test(method) ? { 'X-CSRF-Token': csrfToken() } : {}),
-      ...(options.headers || {}),
-    },
-    ...Object.fromEntries(Object.entries(options).filter(([key])=>key!=='headers')),
-  });
-
-  const text = await res.text();
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(UNSAFE_METHOD.test(method) ? { 'X-CSRF-Token': csrfToken() } : {}),
+    ...(options.headers || {}),
+  };
+  let res = await viaDirect(endpoint, options, headers);
+  let text;
+  if (res) text = res.text;
+  else {
+    res = await fetch(`/api${endpoint}`, {
+      credentials: 'include',
+      headers,
+      ...Object.fromEntries(Object.entries(options).filter(([key])=>key!=='headers')),
+    });
+    text = await res.text();
+    lastFetchAt = Date.now();
+  }
   let data = {};
   try {
     data = text ? JSON.parse(text) : {};

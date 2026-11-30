@@ -22,6 +22,7 @@
 <script setup>
 import {ct} from './js/agent-i18n.js';
 import {bindTerminalTouch} from './js/terminalTouch.js';
+import {openSocket} from './js/directLink.js';
 import {retryDelay,strikesAfterLoss,WEBGL_RETRY_MS} from './js/terminalRetry.js';
 import {terminalTheme} from './js/terminalTheme.js';
 import {terminalTheme as themeChoice} from './js/agentPreferences.js';
@@ -124,7 +125,7 @@ function checkLine(){if(!disposed&&!document.hidden&&ws?.readyState===1&&silent(
 function onVisible(){if(disposed)return;if(document.hidden){if(touch&&ws){const old=ws;ws=null;clearTimeout(retryTimer);retryTimer=0;old.close();}return;}if(!refused)retries=0;loadWebgl();if(!ws||ws.readyState>1||silent())connect();else term?.refresh(0,term.rows-1);}
 // focus: the keyboard goes here once the line is up; not for a pane opened beside the one
 // being typed in (TerminalTabs.vue).
-function connect(manual=false,focus=manual){if(disposed)return;if(manual)retries=0;const old=ws;ws=null;old?.close();clearTimeout(retryTimer);retryTimer=0;openedAt=0;term?.reset();status.value='正在附接終端…';lastHeard=Date.now();const socket=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/terminal/${props.host?'host/'+props.host:props.conversationId+(props.shell?'/sh/'+props.shell:'')}`);ws=socket;let failed=false;
+function connect(manual=false,focus=manual){if(disposed)return;if(manual)retries=0;const old=ws;ws=null;old?.close();clearTimeout(retryTimer);retryTimer=0;openedAt=0;term?.reset();status.value='正在附接終端…';lastHeard=Date.now();const socket=openSocket(`/terminal/${props.host?'host/'+props.host:props.conversationId+(props.shell?'/sh/'+props.shell:'')}`);ws=socket;let failed=false;
  socket.onopen=()=>{if(ws!==socket)return;openedAt=Date.now();status.value='終端已連線';resize();if(focus)term.focus();};
  socket.onmessage=e=>{if(ws!==socket)return;lastHeard=Date.now();const msg=JSON.parse(e.data);if(msg.type==='data')term.write(msg.data);else if(msg.type==='error')status.value=msg.message;};
  socket.onclose=()=>{if(ws!==socket)return;refused=!openedAt;if(openedAt&&Date.now()-openedAt>STEADY_MS)retries=0;scheduleRetry(failed?(props.host?'附接失敗，請確認登入與連線':'附接失敗，請確認登入與 Claude 狀態'):'終端已離線');};socket.onerror=()=>{if(ws===socket)failed=true;};

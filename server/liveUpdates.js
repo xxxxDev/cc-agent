@@ -43,7 +43,8 @@ function installLiveUpdates(server,{
 }={}){
  // autoPong off: the library answers every ping by itself and queues the answers for a
  // peer that pings without reading, so memory grew without end. Pings are answered below, counted like messages.
- const wss=new WebSocketServer({noServer:true,maxPayload:4096,autoPong:false});
+ // 20 KB: a direct link's offer (directLink.js) carries its candidates in one message.
+ const wss=new WebSocketServer({noServer:true,maxPayload:20480,autoPong:false});
  servers.add(wss);
  // A refused connection takes no sign-in to make: at most thirty lines a minute of
  // them in the audit log.
@@ -54,14 +55,18 @@ function installLiveUpdates(server,{
   const reject=status=>{if(mayAudit())audit({source:'live',path:'/live',status});socket.end(`HTTP/1.1 ${status} Rejected\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);};
   try{
    if(!isAllowedSocket(req))return reject(403);
-   const cookies=Object.fromEntries((req.headers.cookie||'').split(';').map(x=>x.trim().split('=')));const token=cookies.session_id;
+   // The first of each name, as cookie-parser reads them for every API call.
+   const cookies={};for(const x of (req.headers.cookie||'').split(';')){const [k,...v]=x.trim().split('=');if(k&&!(k in cookies))cookies[k]=v.join('=');}const token=cookies.session_id;
    if(!token)return reject(401);
    let decoded;try{decoded=jwt.verify(token,secret());}catch{return reject(401);}
    const principal=await principalOf(token,decoded.id);if(!principal)return reject(401);
    if([...wss.clients].filter(ws=>ws.owner===principal.id).length>=PER_PERSON)return reject(429);
    if(socket.destroyed)return;
    wss.handleUpgrade(req,socket,head,ws=>{
-    ws.owner=principal.id;ws.token=token;ws.viewing=null;ws.seen=null;ws.isAlive=true;ws.ticks=0;ws.storeFails=0;
+    ws.owner=principal.id;ws.token=token;ws.username=principal.username;ws.offers=0;ws.rtc=null;
+    // What a direct link's requests carry on to this service: this socket's sign-in, page and address.
+    {const {normalizeIp,resolveClientIp}=require('./services/clientIp');ws.who={token,owner:principal.id,origin:req.headers.origin,host:req.headers.host,ip:normalizeIp(resolveClientIp(req)),port:server.address()?.port,userAgent:typeof req.headers['user-agent']==='string'?req.headers['user-agent'].slice(0,400):'',language:typeof req.headers['accept-language']==='string'?req.headers['accept-language'].slice(0,200):''};}
+    ws.viewing=null;ws.seen=null;ws.isAlive=true;ws.ticks=0;ws.storeFails=0;
     audit({source:'live',path:'/live',status:101,username:principal.username,role:principal.role});
     ws.on('pong',()=>{ws.isAlive=true;});
     let windowStart=0,views=0;
@@ -84,6 +89,17 @@ function installLiveUpdates(server,{
        const wasHidden=ws.hidden;ws.hidden=msg.hidden===true;if(wasHidden&&!ws.hidden)ws.seen=null;
        return;
       }
+      // The direct link (directLink.js): one offer at a time, a few in a socket's life.
+      if(msg.type==='rtc-offer'){
+       const direct=require('./directLink');
+       if(typeof msg.sdp!=='string'||msg.sdp.length>direct.MAX_SDP)return ws.close();
+       ws.rtc?.close();ws.rtc=null;
+       if(!agents.directLinkOn?.()||!direct.available()||++ws.offers>4||!ws.who.ip){if(mayAudit())audit({source:'live',action:'direct-link-refused',username:ws.username,reason:!agents.directLinkOn?.()?'switched off':!direct.available()?'no library':ws.offers>4?'too many offers':'no address'});return send(ws,{type:'rtc-none'});}
+       const link=direct.createLink({who:ws.who,sendSignal:m=>send(ws,m),onOpen:()=>audit({source:'live',action:'direct-link-open',username:ws.username,ip:ws.who.ip}),onClose:()=>{audit({source:'live',action:'direct-link-close',username:ws.username,ip:ws.who.ip});if(ws.rtc===link)ws.rtc=null;}});
+       if(!link)return send(ws,{type:'rtc-none'});
+       ws.rtc=link;link.offer(msg.sdp);return;
+      }
+      if(msg.type==='rtc-close'){ws.rtc?.close();ws.rtc=null;return;}
       if(msg.type!=='view')return ws.close();
       const id=typeof msg.id==='string'&&UUID.test(msg.id)?msg.id:null;
       // A conversation, or one of the owner's group chats.
@@ -94,6 +110,7 @@ function installLiveUpdates(server,{
      }catch{ws.close();}
     });
     ws.on('error',()=>ws.terminate());
+    ws.on('close',()=>{ws.rtc?.close();ws.rtc=null;});
     ws.hidden=false;
     send(ws,{type:'hello',buildId});
    });

@@ -19,6 +19,8 @@ export const openView = ref('chat');
 export const terminalTheme = ref('computer');
 // Shell tabs on the terminal page, for every admin (server: shellTabsOn).
 export const shellTabs = ref(true);
+// The direct link (WebRTC beside the live socket; server: directLinkOn), on unless an admin turns it off.
+export const directLink = ref(true);
 // The Transcript column's button; off until an admin switches it on.
 export const transcriptSwitch = ref(false);
 // Days a deleted agent is kept before it is purged, or null for never (the default).
@@ -67,6 +69,7 @@ function absorb(preferences) {
   terminalTheme.value = preferences.terminalTheme === 'cc-agent' ? 'cc-agent' : 'computer';
   shellTabs.value = preferences.shellTabs !== false;
   transcriptSwitch.value = preferences.transcriptSwitch === true;
+  directLink.value = preferences.directLink !== false;
   if (preferences.wrapUp && typeof preferences.wrapUp === 'object') wrapUp.value = preferences.wrapUp;
   archiveRetentionDays.value = Number.isInteger(preferences.archiveRetentionDays) ? preferences.archiveRetentionDays : null;
   checklistRetentionDays.value = Number.isInteger(preferences.checklistRetentionDays) ? preferences.checklistRetentionDays : null;

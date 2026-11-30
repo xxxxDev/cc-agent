@@ -52,6 +52,8 @@
       <!-- The largest file the page may send; larger ones go up in parts. -->
       <f7-list-item link no-chevron class="upload-max" :title="ct('最大接收檔案大小')" :after="uploadMaxLabel(uploadMaxMb)" :footer="ct('網頁可以傳給 agent 的單一檔案上限；大檔案會自動分段上傳。')" @click.prevent="openDropdown('uploadMax',$event)"><template #media><f7-icon f7="paperclip"/></template></f7-list-item>
       <!-- The peer link: pairing with another machine. -->
+      <!-- The direct link (server/directLink.js): the page's calls and terminals by a WebRTC channel when the network allows. -->
+      <f7-list-item class="direct-link" :title="ct('直連')" :footer="directLinkFooter"><template #media><f7-icon f7="bolt_horizontal"/></template><template #after><label class="toggle"><input type="checkbox" :aria-label="ct('直連')" :checked="directLink" @change="setDirectLink($event)"/><span class="toggle-icon"></span></label></template></f7-list-item>
       <f7-list-item link class="peer-link-row" :title="ct('跨機連線')" @click.prevent="goPeerLink"><template #media><f7-icon f7="link"/></template></f7-list-item>
       <f7-list-item link :title="ct('範圍報告單')" :badge="openReports||null" badge-color="orange" @click.prevent="goReports"><template #media><f7-icon f7="lock_shield"/></template></f7-list-item>
       <!-- What people sent from Agent Profile's 「回報診斷」. -->
@@ -91,7 +93,8 @@ import {editSubagents,subagentLabel} from '../js/subagentDialog.js';
 import UsageMeters from '../components/UsageMeters.vue';
 async function pullRefresh(done) { try { await Promise.all([loadUsage({fresh: true}), loadOpenReports(), loadAgentPreferences().catch(() => {})]); } finally { done(); } }
 import { usageGroups, watchUsage, loadUsage } from '../js/usage.js';
-import {uploadMaxMb,uploadChoicesMb,subagents,autoCompact,autoCompactPresets,handoff,wrapUp,archiveRetentionDays,checklistRetentionDays,compactThreshold,terminalSwitch,openView,terminalTheme,shellTabs,loadAgentPreferences,saveAgentPreferences} from '../js/agentPreferences.js';
+import {uploadMaxMb,uploadChoicesMb,subagents,autoCompact,autoCompactPresets,handoff,wrapUp,archiveRetentionDays,checklistRetentionDays,compactThreshold,terminalSwitch,openView,terminalTheme,shellTabs,directLink,loadAgentPreferences,saveAgentPreferences} from '../js/agentPreferences.js';
+import {directState,onDirectState} from '../js/directLink.js';
 
 const isAdmin = computed(() => currentUser.value?.role === 'admin');
 const toast = (text) => f7.toast.create({ text, closeTimeout: 1800 }).open();
@@ -118,6 +121,20 @@ async function setShellTabs(event){
  if(value)return go();
  f7.dialog.confirm(ct('關閉後就不能再開終端機分頁，現在開著的分頁也會關掉。'),ct('關閉終端機分頁？'),go,()=>{event.target.checked=true;});
 }
+// The direct link: off ends every one open now; pages go on the usual way.
+async function setDirectLink(event){
+ const value=event.target.checked,was=directLink.value;directLink.value=value;
+ try{await saveAgentPreferences({directLink:value});toast(t('settingsSaved'));}catch(e){directLink.value=was;event.target.checked=was;f7.dialog.alert(e.message||t('settingsFailed'));}
+}
+const directNow=ref(directState());let stopDirectWatch=null;
+onMounted(()=>{stopDirectWatch=onDirectState(s=>{directNow.value=s;});});
+onUnmounted(()=>stopDirectWatch?.());
+const directLinkFooter=computed(()=>{
+ const base=ct('網路允許時，頁面和這台電腦直接連線，不經過通道；手機網路通常連不上，會自動走原本的路。');
+ if(!directLink.value)return base;
+ const now=directNow.value==='open'?ct('這個頁面：直連中'):directNow.value==='connecting'?ct('這個頁面：連線中'):ct('這個頁面：走原本的路');
+ return base+' '+now;
+});
 const terminalThemeLabel=v=>v==='cc-agent'?ct('CC Agent 配色'):ct('跟隨電腦');
 const openViewLabel=v=>v==='terminal'?ct('終端機'):ct('聊天室');
 // The wrap-up check: its switch, its wait, and its words in a dialog with room for
