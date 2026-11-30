@@ -34,7 +34,7 @@
               </div>
               <div class="list menu-list no-hairlines">
                 <ul>
-                  <li v-for="tb in tabs" :key="tb.id">
+                  <li v-for="tb in tabs" :key="tb.key">
                     <a
                       class="item-link tab-link"
                       :class="{ 'item-selected': active === tb.id }"
@@ -96,7 +96,7 @@
              bottom bar below stays exactly as it is, only hidden there, so turning upright
              gives it back untouched. -->
         <nav v-show="!embedded&&!(active==='view-chat' && (workspace.selected.value||workspace.atStart.value))&&!(active==='view-groups' && viewingGroup)&&!(active==='view-terminal' && viewingHost && !listDetailActive)" ref="railRef" class="landscape-rail" @pointerdown="railDown" @pointermove="railMove" @pointerup="railUp" @pointercancel="railCancel">
-          <a v-for="tb in tabs" :key="tb.id" class="landscape-rail-tab" :class="{ active: (railHover || active) === tb.id }" :data-rail-tab="tb.id" href="#" :aria-label="t(tb.labelKey)" @click.prevent>
+          <a v-for="tb in tabs" :key="tb.key" class="landscape-rail-tab" :class="{ active: (railHover || active) === tb.id }" :data-rail-tab="tb.id" href="#" :aria-label="t(tb.labelKey)" @click.prevent>
             <i v-if="tb.svg" class="icon" v-html="tb.svg"></i><i v-else class="icon" :class="tb.iconClass">{{ tb.icon }}</i>
             <span v-if="tb.id === 'view-chat' && unreadTotal" class="badge color-red rail-unread">{{ unreadLabel(unreadTotal) }}</span>
           </a>
@@ -110,7 +110,7 @@
           >
             <a
               v-for="tb in tabs"
-              :key="tb.id"
+              :key="tb.key"
               class="button tab-link"
               :class="{ 'tab-link-active': active === tb.id }"
               href="#"
@@ -156,6 +156,8 @@ import { api, authLoading, currentUser, verifyAuth, signedInByQr } from './js/au
 import { createPresenceHeartbeat } from './js/presence-heartbeat.js';
 import { resubscribeIfRotated, setPushAccount } from './js/push.js';
 import { activeTab, setActiveTab } from './js/tab-session.js';
+import { SETTINGS_TAB, settingsSide } from './js/settingsSide.js';
+import { TAB_IDS } from './js/navigation.js';
 import { addressFor, screenFor } from './js/appUrl.js';
 import { viewingGroup } from './js/groups.js';
 import { viewingHost } from './js/hostView.js';
@@ -219,8 +221,8 @@ function useInBrowser() {
   entry.value = 'main';
 }
 
-// Agents, schedules, the admin's own tab (what only
-// an admin sets moved out of Settings), settings.
+// Agents, groups, schedules, terminal and Settings, whose other side is the admin's pages
+// (js/settingsSide.js).
 const ALL_TABS = [
   { id: 'view-chat', labelKey: 'tabChat', icon: 'chat_bubble_2_fill', iconClass: 'f7-icons' },
   // Group chats, beside Agents and apart from them, an admin's.
@@ -229,8 +231,6 @@ const ALL_TABS = [
   // This computer's and other machines' terminals and files, an admin's, between Schedules and Settings.
   { id: 'view-terminal', labelKey: 'tabTerminal', svg: TERMINAL_ICON, admin: true },
   { id: 'view-settings', labelKey: 'tabSettings', icon: 'gear_alt_fill', iconClass: 'f7-icons' },
-  // After Settings.
-  { id: 'view-admin', labelKey: 'tabAdmin', icon: 'shield_lefthalf_fill', iconClass: 'f7-icons', admin: true },
 ];
 const isAdmin = computed(() => currentUser.value?.role === 'admin');
 // Signed in or out in another tab of this site: every other open page follows at once,
@@ -253,7 +253,8 @@ async function askWhoIAm() {
 }
 if (authChannel) authChannel.onmessage = (e) => { if (!!e.data?.signedIn !== !!currentUser.value) askWhoIAm(); };
 if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !currentUser.value && !authLoading.value) askWhoIAm(); });
-const tabs = computed(() => ALL_TABS.filter((tb) => !tb.admin || isAdmin.value));
+// The Settings tab stands for the side it shows or opens on: the view a tap leads to.
+const tabs = computed(() => ALL_TABS.filter((tb) => !tb.admin || isAdmin.value).map((tb) => ({ ...tb, key: tb.id, id: tb.id === SETTINGS_TAB ? settingsSide() : tb.id })));
 
 // Shared across pages so navigation never leaves the App-level highlight behind.
 const active = activeTab;
@@ -309,10 +310,13 @@ const presenceHeartbeat = createPresenceHeartbeat({
   ping: () => api('/auth/me'),
 });
 
-// Someone who is not an admin never stays on the Admin tab, whether it was remembered
-// from an admin's session in this browser or named by an address.
+// Someone who is not an admin never stays on an admin's tab, whether it was remembered
+// from an admin's session in this browser or named by an address; from the Admin side of
+// Settings they are on Settings.
+const ADMIN_VIEWS = ['view-admin', 'view-groups', 'view-terminal'];
+const allowedTab = (tab, user) => user.role === 'admin' || !ADMIN_VIEWS.includes(tab) ? tab : tab === 'view-admin' ? SETTINGS_TAB : 'view-chat';
 watch([currentUser, activeTab], ([user, tab]) => {
-  if (user && (tab === 'view-admin' || tab === 'view-groups' || tab === 'view-terminal') && user.role !== 'admin') setActiveTab('view-chat');
+  if (user && allowedTab(tab, user) !== tab) setActiveTab(allowedTab(tab, user));
 }, { immediate: true });
 
 watch(currentUser, (user) => {
@@ -345,8 +349,8 @@ function whenRouter(tab, run, tries = 0) {
 const boundRouters = new WeakSet();
 function syncAddress() {
   if (typeof window === 'undefined' || !currentUser.value) return;
-  for (const tab of tabs.value) {
-    const router = f7?.views?.get('#' + tab.id)?.router;
+  for (const id of TAB_IDS) {
+    const router = f7?.views?.get('#' + id)?.router;
     if (router && !boundRouters.has(router)) {
       boundRouters.add(router);
       router.on('routeChanged', () => nextTick(syncAddress));
@@ -366,7 +370,8 @@ watch(currentUser, (user) => {
   const screen = pendingScreen;
   pendingScreen = null;
   const stack = screen && !(screen.admin && user.role !== 'admin') ? screen.stack : [];
-  if (screen) setActiveTab((screen.tab === 'view-admin' || screen.tab === 'view-groups' || screen.tab === 'view-terminal') && user.role !== 'admin' ? 'view-chat' : screen.tab);
+  // An address naming an admin's page opens the Agents list for anyone else.
+  if (screen) setActiveTab(allowedTab(screen.tab, user) === screen.tab ? screen.tab : 'view-chat');
   // The page opens the schedule a proposal's notification named once it has it.
   if (screen?.schedule) scheduleFocus.value = screen.schedule;
   nextTick(() => whenRouter(activeTab.value, async (router) => {

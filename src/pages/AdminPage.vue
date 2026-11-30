@@ -1,9 +1,10 @@
 <template>
-  <!-- An admin's own tab: what only an admin sets,
-       moved out of Settings, under the Claude usage so a phone sees it too. -->
+  <!-- What only an admin sets, the other side of the Settings tab, under the Claude usage so a phone sees it too. -->
   <!-- Pulled down, the usage is asked for again and the counts reloaded. -->
-  <f7-page name="admin" class="page-large-static" ptr :ptr-mousewheel="true" @ptr:refresh="pullRefresh" @page:afterin="loadOpenReports">
-    <f7-navbar large :title="t('tabAdmin')" />
+  <f7-page name="admin" class="page-large-static" ptr :ptr-mousewheel="true" @ptr:refresh="pullRefresh" @page:afterin="loadAdminCounts">
+    <f7-navbar large :title="t('tabAdmin')">
+      <template v-if="isAdmin" #right><SettingsSwitch :side="ADMIN_TAB"/></template>
+    </f7-navbar>
 
     <template v-if="usageGroups.length">
       <f7-block-title>{{ t('sectionUsage') }}</f7-block-title>
@@ -91,7 +92,12 @@ import { currentUser } from '../js/auth.js';
 import GlassDropdown from '../components/GlassDropdown.vue';
 import {editSubagents,subagentLabel} from '../js/subagentDialog.js';
 import UsageMeters from '../components/UsageMeters.vue';
-async function pullRefresh(done) { try { await Promise.all([loadUsage({fresh: true}), loadOpenReports(), loadAgentPreferences().catch(() => {})]); } finally { done(); } }
+import SettingsSwitch from '../components/SettingsSwitch.vue';
+import { ADMIN_TAB } from '../js/navigation.js';
+import { SETTINGS_TAB } from '../js/settingsSide.js';
+import { activeTab } from '../js/tab-session.js';
+import { openReports, openDiagnostics, loadAdminCounts } from '../js/adminCounts.js';
+async function pullRefresh(done) { try { await Promise.all([loadUsage({fresh: true}), loadAdminCounts(), loadAgentPreferences().catch(() => {})]); } finally { done(); } }
 import { usageGroups, watchUsage, loadUsage } from '../js/usage.js';
 import {uploadMaxMb,uploadChoicesMb,subagents,autoCompact,autoCompactPresets,handoff,wrapUp,archiveRetentionDays,checklistRetentionDays,compactThreshold,terminalSwitch,openView,terminalTheme,shellTabs,directLink,loadAgentPreferences,saveAgentPreferences} from '../js/agentPreferences.js';
 import {directState,onDirectState} from '../js/directLink.js';
@@ -105,10 +111,9 @@ let stopUsage = null;
 onMounted(() => { stopUsage = watchUsage(); });
 onUnmounted(() => stopUsage?.());
 
-const openReports=ref(0);
-// How many scope reports wait for review, shown on the row.
-const openDiagnostics=ref(0);
-async function loadOpenReports(){if(!isAdmin.value)return;try{openReports.value=((await api('/access-reports')).reports||[]).filter(r=>r.status==='open').length;}catch{}try{openDiagnostics.value=((await api('/diagnostic-reports')).reports||[]).filter(r=>r.status==='open').length;}catch{}}
+// How many scope reports and diagnostics wait for review, shown on their rows and on the
+// switch: counted again whenever either side of the tab comes up.
+watch(activeTab, (tab) => { if (tab === ADMIN_TAB || tab === SETTINGS_TAB) loadAdminCounts(); });
 async function loadCompactPolicy(){if(!isAdmin.value)return;try{await loadAgentPreferences();}catch{}}
 // What an agent opens on: its conversation, or its terminal for those used to one.
 // Offered while the terminal's button is shown (its eye on 對話頁按鈕).
@@ -192,7 +197,7 @@ function editWrapUpText(){
   dialog.open();
   dialog.$el.find('textarea').val(wrapUp.value.text);
 }
-onMounted(loadCompactPolicy);onMounted(loadOpenReports);
+onMounted(loadCompactPolicy);onMounted(loadAdminCounts);
 watch(()=>[currentUser.value?.id,currentUser.value?.role],loadCompactPolicy);
 
 // anchored dropdown state (compact / retention share one instance)

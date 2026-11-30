@@ -1,6 +1,8 @@
 <template>
   <f7-page name="settings" class="page-large-static">
-    <f7-navbar large :title="t('tabSettings')" />
+    <f7-navbar large :title="t('tabSettings')">
+      <template v-if="currentUser?.role === 'admin'" #right><SettingsSwitch :side="SETTINGS_TAB"/></template>
+    </f7-navbar>
 
     <!-- Grouped as Agent, System and Account. -->
     <f7-block-title>{{ t('sectionAgent') }}</f7-block-title>
@@ -84,7 +86,7 @@
       @select="onDropdownSelect"
     />
 
-    <!-- What only an admin sets is on the Admin tab (AdminPage.vue). -->
+    <!-- What only an admin sets is on the tab's other side (AdminPage.vue). -->
     <f7-block-footer class="text-align-center" style="margin-top: 35px;">{{ PRODUCT.name }} © 2026 · {{ buildId }}</f7-block-footer>
   </f7-page>
 </template>
@@ -119,6 +121,8 @@ desktopQuery?.addEventListener?.('change', onDesktopChange);
 onBeforeUnmount(() => desktopQuery?.removeEventListener?.('change', onDesktopChange));
 import { fetchLatestBuildId, hasNewVersion } from '../versionCheck.js';
 import GlassDropdown from '../components/GlassDropdown.vue';
+import SettingsSwitch from '../components/SettingsSwitch.vue';
+import { SETTINGS_TAB } from '../js/settingsSide.js';
 
 import {autoSort,loadListPreferences,saveListPreferences} from '../js/agentPreferences.js';
 onMounted(async()=>{try{await loadListPreferences();}catch{}});
