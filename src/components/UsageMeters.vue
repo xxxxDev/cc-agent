@@ -11,8 +11,8 @@
         <div class="item-inner">
           <div v-if="row.note" class="usage-main usage-note">{{ row.note }}</div>
           <div v-else class="usage-main">
-            <div class="usage-label"><span>{{ t(row.meter.label) }}</span><span>{{ t('usageUsed', { percent: row.meter.percent }) }}</span></div>
-            <div class="usage-bar" role="progressbar" :aria-label="row.group.name + ' ' + t(row.meter.label)" :aria-valuenow="row.meter.percent" aria-valuemin="0" aria-valuemax="100"><i :class="row.meter.level" :style="{ width: row.meter.percent + '%' }"></i><b v-if="row.meter.share" class="usage-session" :style="{ left: Math.max(0, row.meter.percent - row.meter.share) + '%', width: row.meter.share + '%' }"></b></div>
+            <div class="usage-label"><span>{{ t(row.meter.label, row.meter.vars) }}</span><span>{{ t('usageUsed', { percent: row.meter.percent }) }}</span></div>
+            <div class="usage-bar" role="progressbar" :aria-label="row.group.name + ' ' + t(row.meter.label, row.meter.vars)" :aria-valuenow="row.meter.percent" aria-valuemin="0" aria-valuemax="100"><i :class="row.meter.level" :style="{ width: row.meter.percent + '%' }"></i><b v-if="row.meter.share" class="usage-session" :style="{ left: Math.max(0, row.meter.percent - row.meter.share) + '%', width: row.meter.share + '%' }"></b></div>
             <div v-if="row.meter.resets" class="usage-reset">{{ t('usageResets', { time: row.meter.resets }) }}<template v-if="row.meter.share"> · {{ t('usageSession', { share: row.meter.share }) }}</template></div>
             <div v-if="row.meter.stale" class="usage-reset usage-stale">{{ row.meter.stale }}</div>
           </div>
@@ -66,7 +66,7 @@ import { usageGroups, watchUsage } from '../js/usage.js';
 import { sidebarAuto } from '../js/sidebarState.js';
 import UsageRing from './UsageRing.vue';
 
-defineProps({ list: Boolean, compact: Boolean });
+const props = defineProps({ list: Boolean, compact: Boolean });
 const card = ref(null);
 // Only on a rail folded by hand: folding by itself, the sidebar opens with the full rows.
 function showCard(event, row) {
@@ -74,7 +74,7 @@ function showCard(event, row) {
   const box = event.currentTarget.getBoundingClientRect();
   card.value = { row, top: box.top + box.height / 2, left: box.right + 12 };
 }
-const rows = computed(() => usageGroups.value.flatMap(group => group.note ? [{ key: group.key + ':note', group, note: group.note }] : group.meters.map(meter => ({ key: group.key + ':' + meter.key, group, meter }))));
+const rows = computed(() => usageGroups.value.flatMap(group => group.note ? [{ key: group.key + ':note', group, note: group.note }] : [...group.meters, ...(props.list ? group.models : [])].map(meter => ({ key: group.key + ':' + meter.key, group, meter }))));
 let stop = null;
 onMounted(() => { stop = watchUsage(); });
 onUnmounted(() => stop?.());

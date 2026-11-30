@@ -78,4 +78,20 @@ function view({dir, alive = false, launchedAt, autoCompact, now = Date.now()} = 
   return {main: own ? null : main(readSmall(path.join(dir, 'context.json')), {alive, launchedAt, autoCompact}), subagents: subagents(readSmall(path.join(dir, 'subagents.json')), {alive, now}), ...(own ? {ownStatusLine: true} : {})};
 }
 
-module.exports = {view, FILE_MAX, SUBAGENT_FRESH_MS};
+// The plan's usage as this session last heard it (channel/statusLine.cjs limitFields), for
+// when the question itself fails (claudeUsage.js). Only what could be true is taken: read
+// since this start, and resetting within its window's own length from now.
+function planLimits({dir, launchedAt, now = Date.now()} = {}) {
+  if (typeof dir !== 'string' || !path.isAbsolute(dir) || ownStatusLine(dir)) return null;
+  const raw = readSmall(path.join(dir, 'context.json')), l = raw?.v === 1 && raw.limits && typeof raw.limits === 'object' ? raw.limits : null;
+  if (!l || !Number.isFinite(launchedAt)) return null;
+  const one = (w, length) => {
+    const at = time(w?.at), ends = time(w?.resetsAt) && w.resetsAt * 1000;
+    return at && at <= now + 5000 && at >= launchedAt && Number.isFinite(w.percent) && w.percent >= 0 && w.percent <= 100 && ends && ends > now && ends <= now + length + 60000
+      ? {percent: Math.round(w.percent), resetsAt: new Date(ends).toISOString(), checkedAt: new Date(at).toISOString()} : null;
+  };
+  const fiveHour = one(l.fiveHour, 5 * 3600e3), sevenDay = one(l.sevenDay, 7 * 86400e3);
+  return fiveHour || sevenDay ? {...(fiveHour ? {fiveHour} : {}), ...(sevenDay ? {sevenDay} : {})} : null;
+}
+
+module.exports = {view, planLimits, FILE_MAX, SUBAGENT_FRESH_MS};

@@ -191,7 +191,7 @@ Agents on two of your computers can talk to each other, for example a build agen
 - **Where the numbers come from.** Claude Code reports them through its status line, which CC Agent sets for each agent. Your own status line is kept: for a full-access agent, CC Agent's command also runs the status line in your Claude Code user settings and shows what it prints in the terminal. If an agent's workspace settings already have a status line of their own, it is left alone, and the usage view says its usage can't be shown.
 - **Split view (experimental).** On a computer, an admin can show several conversations side by side and drag the columns and rows to size. Each cell's header holds the conversation's buttons as small icons: the context ring, To-do list, search and Agent Profile, with the terminal and Transcript where they are turned on. A cell too narrow for them has them in its ⋯ menu.
 - **Icon names.** On a computer, resting the mouse on a navbar or split-view icon shows its name under it.
-- **Claude usage.** On macOS and Windows, the sidebar shows how much of your Claude subscription's 5-hour and weekly windows is used, for admins.
+- **Claude usage.** On macOS and Windows, the sidebar shows how much of your Claude subscription's 5-hour and weekly windows is used, for admins. The Admin page also shows a model's own weekly limit when your plan has one. When the usage can't be read, the last numbers stay up with the time they are from and the reason, also after a restart. Where the agents' status lines have newer numbers (Pro and Max plans), those are shown instead while it can't be read.
 
 
 <p align="center">

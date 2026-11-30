@@ -1,5 +1,6 @@
 const {execFile}=require('node:child_process');
 const fs=require('node:fs');
+const usageKept=require('./usageKept');
 // How much of the owner's Claude subscription is used: the 5-hour and weekly
 // windows /usage shows, for the admin's sidebar. It asks Anthropic with the login
 // Claude Code keeps in this Mac's Keychain, the way /usage does.
@@ -59,8 +60,18 @@ function ratioKeeper(file){
  };
 }
 const windowOf=w=>w&&Number.isFinite(w.utilization)?{percent:Math.max(0,Math.min(100,Math.round(w.utilization))),resetsAt:typeof w.resets_at==='string'?w.resets_at:null}:null;
-function create({token=readToken,fetchImpl=globalThis.fetch,now=Date.now,ratioFile=null,loginFailed=()=>false}={}){
- let kept=null,pending=null,good=null,blockedUntil=0;const ratios=ratioKeeper(ratioFile);
+// A model's own weekly limit, where the plan has one: the same answer names it in limits
+// (weekly_scoped), older ones in seven_day_sonnet and seven_day_opus.
+function modelsOf(body){
+ const out=[],add=(name,w)=>{name=usageKept.modelName(name);if(name&&w&&out.length<usageKept.MODELS_MAX&&!out.some(m=>m.name===name))out.push({name,...w});};
+ for(const l of Array.isArray(body.limits)?body.limits.slice(0,50):[])if(l?.kind==='weekly_scoped')add(l.scope?.model?.display_name,windowOf({utilization:l.percent,resets_at:l.resets_at}));
+ if(!out.length)for(const [key,name] of [['seven_day_sonnet','Sonnet'],['seven_day_opus','Opus']])add(name,windowOf(body[key]));
+ return out;
+}
+// keepFile: the last numbers read, over a restart (usageKept.js). live: the numbers Claude
+// Code gives the agents' status lines, for when the question fails.
+function create({token=readToken,fetchImpl=globalThis.fetch,now=Date.now,ratioFile=null,keepFile=null,live=()=>null,loginFailed=()=>false}={}){
+ let kept=null,pending=null,blockedUntil=0;const ratios=ratioKeeper(ratioFile),last=usageKept.keeper(keepFile);
  async function ask(){try{return await question();}catch{return {error:'unavailable'};}}
  async function question(){
   const secret=await token();
@@ -83,7 +94,7 @@ function create({token=readToken,fetchImpl=globalThis.fetch,now=Date.now,ratioFi
   const sevenDay=windowOf(body.seven_day);
   if(!sevenDay)return {error:'unavailable'};
   // The 5-hour window itself, for the Admin page.
-  const fiveHour=windowOf(body.five_hour),also=fiveHour?{fiveHour}:{};
+  const fiveHour=windowOf(body.five_hour),models=modelsOf(body),also={...(fiveHour?{fiveHour}:{}),...(models.length?{models}:{})};
   const five=body.five_hour?.utilization,week=body.seven_day?.utilization;
   ratios.note(five,week,body.five_hour?.resets_at??null);
   const ratio=ratios.ratio();
@@ -95,23 +106,30 @@ function create({token=readToken,fetchImpl=globalThis.fetch,now=Date.now,ratioFi
  // unless the kept answer is only seconds old.
  return async function usage({fresh=false}={}){
   // While Anthropic asks us to wait, nobody asks, not even a pull to refresh.
-  if(blockedUntil>now())return kept.value;
-  const keep=fresh?FRESH_MIN_MS:kept?.value.error?FAILED_KEEP_MS:KEEP_MS;
-  if(kept&&now()-kept.at<keep)return kept.value;
+  if(blockedUntil>now())return answer();
+  const keep=fresh?FRESH_MIN_MS:kept?.error?FAILED_KEEP_MS:KEEP_MS;
+  if(kept&&now()-kept.at<keep)return answer();
   // When it was asked, not answered: an answer proves the login only as of then.
   const askedAt=now();
   pending??=ask().then(({waitMs,...value})=>{
-   if(value.error==='rate-limited'){
-    blockedUntil=now()+waitMs;const retryAt=new Date(blockedUntil).toISOString();
-    // The last numbers read stay up, marked with when they were read.
-    kept={at:now(),value:good?{...good,stale:true,retryAt}:{...value,retryAt,checkedAt:new Date(now()).toISOString()}};
-    return kept.value;
+   const checkedAt=new Date(askedAt).toISOString();
+   if(value.error){
+    if(value.error==='rate-limited')blockedUntil=now()+waitMs;
+    kept={at:now(),error:value.error,checkedAt,...(value.error==='rate-limited'?{retryAt:new Date(blockedUntil).toISOString()}:{})};
+   }else{
+    kept={at:now(),value:{...value,checkedAt}};
+    last.set(kept.value);
    }
-   kept={at:now(),value:{...value,checkedAt:new Date(askedAt).toISOString()}};
-   if(!value.error)good=kept.value;
-   return kept.value;
+   return answer();
   }).finally(()=>{pending=null;});
   return pending;
  };
+ // After a failure the last numbers stay up, marked stale with why and when they were read.
+ function answer(){
+  if(!kept.error)return kept.value;
+  let seen=null;try{seen=live();}catch{}
+  const numbers=usageKept.current({good:last.get(),live:seen,now:now()}),retry=kept.retryAt?{retryAt:kept.retryAt}:{};
+  return numbers?{...numbers,stale:true,reason:kept.error,...retry}:{error:kept.error,...retry,checkedAt:kept.checkedAt};
+ }
 }
 module.exports={create,ENDPOINT};

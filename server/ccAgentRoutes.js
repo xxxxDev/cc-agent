@@ -69,7 +69,7 @@ app.get('/api/preferences',(req,res)=>res.json(agents.getPreferences(req.userId)
 // How one's own Agents list is ordered: everyone's own choice, not an admin setting.
 app.use('/api/agent-list',verifyToken);
 // The host's Claude subscription usage, for an admin (claudeUsage.js).
-const claudeUsage=require('./claudeUsage').create({ratioFile:require('node:path').join(agents.stateRoot,'claude-usage-ratio.json'),loginFailed:()=>agents.loginFailed()});
+const claudeUsage=require('./claudeUsage').create({ratioFile:require('node:path').join(agents.stateRoot,'claude-usage-ratio.json'),keepFile:require('node:path').join(agents.stateRoot,'claude-usage-last.json'),live:()=>agents.claudeLimits(),loginFailed:()=>agents.loginFailed()});
 app.get('/api/claude-usage',verifyToken,adminOnly,async(req,res,next)=>{try{
  res.set('Cache-Control','private, no-store');const answer=await claudeUsage({fresh:req.query.fresh==='1'});
  if(!answer.error&&!answer.stale)agents.loginProven(answer.checkedAt);

@@ -19,17 +19,19 @@ export const usageGroups = computed(() => {
   const when = iso => { if (!iso) return ''; const d = new Date(iso), now = new Date(), hm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
     return d.toDateString() === now.toDateString() ? hm : `${d.getMonth() + 1}/${d.getDate()} ${hm}`; };
   const errorText = (e) => t(e === 'login-expired' || e === 'no-login' ? 'usageLogin' : e === 'login-idle' ? 'usageLoginIdle' : e === 'keychain' ? 'usageKeychain' : e === 'rate-limited' ? 'usageRateLimited' : 'usageUnavailable');
+  // Numbers kept while nothing newer can be read: when they are from, and why (usageKept.js).
+  const staleText = (u, checkedAt) => !u.stale ? '' : !u.reason || u.reason === 'rate-limited' ? t('usageStale', { time: when(checkedAt) }) : t('usageStaleWhy', { time: when(checkedAt), why: errorText(u.reason) });
+  const meter = (u, k, label, { percent, resetsAt, checkedAt }, vars) => ({
+    // The current 5-hour window's share of the week, once measured (claudeUsage.js).
+    key: k, label, vars, percent, share: k === 'sevenDay' && u.session?.share > 0 ? Math.min(percent, u.session.share) : 0,
+    resets: when(resetsAt), stale: staleText(u, checkedAt || u.checkedAt), level: percent >= 90 ? 'high' : percent >= 70 ? 'mid' : 'low',
+  });
   return [['claude', 'Claude', claudeUsage.value, '/sources/anthropic.svg']].filter(([, , u]) => u).map(([key, name, u, logo]) => ({
     key, name, logo, note: u.error ? errorText(u.error) : '',
-    // Numbers kept while Anthropic asks us to wait (claudeUsage.js).
-    stale: u.stale ? t('usageStale', { time: when(u.checkedAt) }) : '',
-    // The 5-hour window above the week; only the Admin page shows it.
-    meters: u.error ? [] : [['fiveHour', 'usageFiveHour'], ['sevenDay', 'usageWeekly']].filter(([k]) => u[k]).map(([k, label]) => {
-      const { percent, resetsAt } = u[k];
-      // The current 5-hour window's share of the week, once measured (claudeUsage.js).
-      const share = k === 'sevenDay' && u.session?.share > 0 ? Math.min(percent, u.session.share) : 0;
-      return { key: k, label, percent, share, resets: when(resetsAt), stale: u.stale ? t('usageStale', { time: when(u.checkedAt) }) : '', level: percent >= 90 ? 'high' : percent >= 70 ? 'mid' : 'low' };
-    }),
+    // The 5-hour window above the week, then each model's own weekly limit, which only the
+    // Admin page shows.
+    meters: u.error ? [] : [['fiveHour', 'usageFiveHour'], ['sevenDay', 'usageWeekly']].filter(([k]) => u[k]).map(([k, label]) => meter(u, k, label, u[k])),
+    models: u.error ? [] : (u.models || []).map((m, i) => meter(u, 'model' + i, 'usageModelWeekly', m, { model: m.name })),
   }));
 });
 
