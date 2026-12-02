@@ -47,11 +47,11 @@
                       <div class="item-content">
                         <div class="item-media">
                           <i v-if="tb.svg" class="icon left-panel__menu-icon" v-html="tb.svg"></i><i v-else class="icon left-panel__menu-icon" :class="tb.iconClass">{{ tb.icon }}</i>
-                          <span v-if="tb.id === 'view-chat' && unreadTotal" class="menu-unread-dot"></span>
+                          <span v-if="tb.key === 'view-chat' && unreadTotal" class="menu-unread-dot"></span>
                         </div>
                         <div class="item-inner">
                           <div class="item-title">{{ t(tb.labelKey) }}</div>
-                          <div v-if="tb.id === 'view-chat' && unreadTotal" class="item-after"><span class="badge color-red menu-unread">{{ unreadLabel(unreadTotal) }}</span></div>
+                          <div v-if="tb.key === 'view-chat' && unreadTotal" class="item-after"><span class="badge color-red menu-unread">{{ unreadLabel(unreadTotal) }}</span></div>
                         </div>
                       </div>
                     </a>
@@ -98,7 +98,7 @@
         <nav v-show="!embedded&&!(active==='view-chat' && (workspace.selected.value||workspace.atStart.value))&&!(active==='view-groups' && viewingGroup)&&!(active==='view-terminal' && viewingHost && !listDetailActive)" ref="railRef" class="landscape-rail" @pointerdown="railDown" @pointermove="railMove" @pointerup="railUp" @pointercancel="railCancel">
           <a v-for="tb in tabs" :key="tb.key" class="landscape-rail-tab" :class="{ active: (railHover || active) === tb.id }" :data-rail-tab="tb.id" href="#" :aria-label="t(tb.labelKey)" @click.prevent>
             <i v-if="tb.svg" class="icon" v-html="tb.svg"></i><i v-else class="icon" :class="tb.iconClass">{{ tb.icon }}</i>
-            <span v-if="tb.id === 'view-chat' && unreadTotal" class="badge color-red rail-unread">{{ unreadLabel(unreadTotal) }}</span>
+            <span v-if="tb.key === 'view-chat' && unreadTotal" class="badge color-red rail-unread">{{ unreadLabel(unreadTotal) }}</span>
           </a>
         </nav>
         <div v-show="!embedded&&!(active==='view-chat' && (workspace.selected.value||workspace.atStart.value))&&!(active==='view-groups' && viewingGroup)&&!(active==='view-terminal' && viewingHost && !listDetailActive)" class="toolbar-layout-wrapper toolbar-menu">
@@ -118,7 +118,7 @@
               @click="selectTab(tb.id)"
             >
               <i v-if="tb.svg" class="icon" v-html="tb.svg"></i><i v-else class="icon" :class="tb.iconClass">{{ tb.icon }}</i>
-              <span v-if="tb.id === 'view-chat' && unreadTotal" class="badge color-red tab-unread">{{ unreadLabel(unreadTotal) }}</span>
+              <span v-if="tb.key === 'view-chat' && unreadTotal" class="badge color-red tab-unread">{{ unreadLabel(unreadTotal) }}</span>
               <span class="tabbar-label">{{ t(tb.labelKey) }}</span>
             </a>
             <span class="segmented-highlight" :class="{ 'highlight-settle': highlightSettle }" :style="{ '--f7-segmented-highlight-active': String(activeIndex) }"></span>
@@ -157,7 +157,9 @@ import { createPresenceHeartbeat } from './js/presence-heartbeat.js';
 import { resubscribeIfRotated, setPushAccount } from './js/push.js';
 import { activeTab, setActiveTab } from './js/tab-session.js';
 import { SETTINGS_TAB, settingsSide } from './js/settingsSide.js';
-import { TAB_IDS } from './js/navigation.js';
+import { ADMIN_TAB, TAB_IDS } from './js/navigation.js';
+import { AGENTS_TAB, GROUPS_TAB, agentsSide, groupsInAgents } from './js/agentsSide.js';
+import { adminTab, groupsTab } from './js/agentPreferences.js';
 import { addressFor, screenFor } from './js/appUrl.js';
 import { viewingGroup } from './js/groups.js';
 import { viewingHost } from './js/hostView.js';
@@ -221,16 +223,20 @@ function useInBrowser() {
   entry.value = 'main';
 }
 
-// Agents, groups, schedules, terminal and Settings, whose other side is the admin's pages
-// (js/settingsSide.js).
+// Agents, schedules, terminal and Settings, whose other side is the admin's pages. Group chats
+// and the admin's pages are tabs of their own only when an admin says so on the Admin page
+// (Appearance): until then they open from Agents and Settings (js/agentsSide.js,
+// js/settingsSide.js).
 const ALL_TABS = [
   { id: 'view-chat', labelKey: 'tabChat', icon: 'chat_bubble_2_fill', iconClass: 'f7-icons' },
   // Group chats, beside Agents and apart from them, an admin's.
-  { id: 'view-groups', labelKey: 'tabGroups', icon: 'person_3_fill', iconClass: 'f7-icons', admin: true },
+  { id: GROUPS_TAB, labelKey: 'tabGroups', icon: 'person_3_fill', iconClass: 'f7-icons', admin: true, when: groupsTab },
   { id: 'view-schedules', labelKey: 'tabSchedules', icon: 'calendar', iconClass: 'f7-icons' },
   // This computer's and other machines' terminals and files, an admin's, between Schedules and Settings.
   { id: 'view-terminal', labelKey: 'tabTerminal', svg: TERMINAL_ICON, admin: true },
   { id: 'view-settings', labelKey: 'tabSettings', icon: 'gear_alt_fill', iconClass: 'f7-icons' },
+  // After Settings.
+  { id: ADMIN_TAB, labelKey: 'tabAdmin', icon: 'shield_lefthalf_fill', iconClass: 'f7-icons', admin: true, when: adminTab },
 ];
 const isAdmin = computed(() => currentUser.value?.role === 'admin');
 // Signed in or out in another tab of this site: every other open page follows at once,
@@ -253,8 +259,8 @@ async function askWhoIAm() {
 }
 if (authChannel) authChannel.onmessage = (e) => { if (!!e.data?.signedIn !== !!currentUser.value) askWhoIAm(); };
 if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !currentUser.value && !authLoading.value) askWhoIAm(); });
-// The Settings tab stands for the side it shows or opens on: the view a tap leads to.
-const tabs = computed(() => ALL_TABS.filter((tb) => !tb.admin || isAdmin.value).map((tb) => ({ ...tb, key: tb.id, id: tb.id === SETTINGS_TAB ? settingsSide() : tb.id })));
+// The Settings and Agents tabs stand for the side they show or open on: the view a tap leads to.
+const tabs = computed(() => ALL_TABS.filter((tb) => (!tb.admin || isAdmin.value) && (!tb.when || tb.when.value)).map((tb) => ({ ...tb, key: tb.id, id: tb.id === SETTINGS_TAB ? settingsSide() : tb.id === AGENTS_TAB ? agentsSide() : tb.id })));
 
 // Shared across pages so navigation never leaves the App-level highlight behind.
 const active = activeTab;
@@ -434,6 +440,8 @@ function selectTab(id) {
     router.back();
     return;
   }
+  // At the group list inside the Agents tab, one more tap is back to the agents it came from.
+  if (action === 'top' && id === GROUPS_TAB && groupsInAgents.value) { setActiveTab(AGENTS_TAB); return; }
   if (action === 'top') {
     // The page shown in that tab, scrolled to its top; nothing else changes.
     const content = document.querySelector(`#${id} .page-current .page-content`);

@@ -3,7 +3,7 @@
   <!-- Pulled down, the usage is asked for again and the counts reloaded. -->
   <f7-page name="admin" class="page-large-static" ptr :ptr-mousewheel="true" @ptr:refresh="pullRefresh" @page:afterin="loadAdminCounts">
     <f7-navbar large :title="t('tabAdmin')">
-      <template v-if="isAdmin" #right><SettingsSwitch :side="ADMIN_TAB"/></template>
+      <template v-if="isAdmin && !adminTab" #right><SettingsSwitch :side="ADMIN_TAB"/></template>
     </f7-navbar>
 
     <template v-if="usageGroups.length">
@@ -45,11 +45,6 @@
     <!-- Sign-in protection sits with the account settings. -->
     <f7-block-title>{{ t('sectionSystem') }}</f7-block-title>
     <f7-list inset class="cc-settings-list">
-      <!-- The conversation's buttons, a phone's and a computer's order apart. -->
-      <f7-list-item link class="nav-buttons-row" :title="ct('對話頁按鈕')" :footer="ct('按鈕的順序、要不要顯示，手機右上要顯示幾個')" @click.prevent="goNavButtons"><template #media><f7-icon f7="rectangle_3_offgrid"/></template></f7-list-item>
-      <f7-list-item v-if="terminalSwitch" link no-chevron class="open-view" :title="ct('Agent 預設畫面')" :after="openViewLabel(openView)" @click.prevent="openDropdown('openView',$event)"><template #media><f7-icon f7="rectangle_on_rectangle"/></template></f7-list-item>
-      <f7-list-item v-if="terminalSwitch" link no-chevron class="terminal-theme" :title="ct('終端機配色')" :after="terminalThemeLabel(terminalTheme)" @click.prevent="openDropdown('terminalTheme',$event)"><template #media><f7-icon f7="paintbrush"/></template></f7-list-item>
-      <f7-list-item class="shell-tabs" :title="ct('終端機分頁')"><template #media><f7-icon f7="square_stack"/></template><template #after><label class="toggle"><input type="checkbox" :aria-label="ct('終端機分頁')" :checked="shellTabs" @change="setShellTabs($event)"/><span class="toggle-icon"></span></label></template></f7-list-item>
       <!-- The largest file the page may send; larger ones go up in parts. -->
       <f7-list-item link no-chevron class="upload-max" :title="ct('最大接收檔案大小')" :after="uploadMaxLabel(uploadMaxMb)" :footer="ct('網頁可以傳給 agent 的單一檔案上限；大檔案會自動分段上傳。')" @click.prevent="openDropdown('uploadMax',$event)"><template #media><f7-icon f7="paperclip"/></template></f7-list-item>
       <!-- The peer link: pairing with another machine. -->
@@ -59,6 +54,18 @@
       <f7-list-item link :title="ct('範圍報告單')" :badge="openReports||null" badge-color="orange" @click.prevent="goReports"><template #media><f7-icon f7="lock_shield"/></template></f7-list-item>
       <!-- What people sent from Agent Profile's 「回報診斷」. -->
       <f7-list-item link class="diagnostic-reports-row" :title="ct('診斷回報')" :badge="openDiagnostics||null" badge-color="orange" @click.prevent="goDiagnostics"><template #media><f7-icon f7="doc_text_search"/></template></f7-list-item>
+    </f7-list>
+
+    <!-- How the app looks: the two tabs of their own, then the conversation's buttons and the terminal. -->
+    <f7-block-title>{{ t('sectionAppearance') }}</f7-block-title>
+    <f7-list inset class="cc-settings-list appearance-list">
+      <f7-list-item class="groups-tab" :title="ct('群聊獨立選項頁')"><template #media><f7-icon f7="person_3"/></template><template #after><label class="toggle"><input type="checkbox" :aria-label="ct('群聊獨立選項頁')" :checked="groupsTab" @change="setOwnTab('groupsTab',$event)"/><span class="toggle-icon"></span></label></template></f7-list-item>
+      <f7-list-item class="admin-tab" :title="ct('管理獨立選項頁')"><template #media><f7-icon f7="shield_lefthalf_fill"/></template><template #after><label class="toggle"><input type="checkbox" :aria-label="ct('管理獨立選項頁')" :checked="adminTab" @change="setOwnTab('adminTab',$event)"/><span class="toggle-icon"></span></label></template></f7-list-item>
+      <!-- The conversation's buttons, a phone's and a computer's order apart. -->
+      <f7-list-item link class="nav-buttons-row" :title="ct('對話頁按鈕')" :footer="ct('按鈕的順序、要不要顯示，手機右上要顯示幾個')" @click.prevent="goNavButtons"><template #media><f7-icon f7="rectangle_3_offgrid"/></template></f7-list-item>
+      <f7-list-item v-if="terminalSwitch" link no-chevron class="open-view" :title="ct('Agent 預設畫面')" :after="openViewLabel(openView)" @click.prevent="openDropdown('openView',$event)"><template #media><f7-icon f7="rectangle_on_rectangle"/></template></f7-list-item>
+      <f7-list-item v-if="terminalSwitch" link no-chevron class="terminal-theme" :title="ct('終端機配色')" :after="terminalThemeLabel(terminalTheme)" @click.prevent="openDropdown('terminalTheme',$event)"><template #media><f7-icon f7="paintbrush"/></template></f7-list-item>
+      <f7-list-item class="shell-tabs" :title="ct('終端機分頁')"><template #media><f7-icon f7="square_stack"/></template><template #after><label class="toggle"><input type="checkbox" :aria-label="ct('終端機分頁')" :checked="shellTabs" @change="setShellTabs($event)"/><span class="toggle-icon"></span></label></template></f7-list-item>
     </f7-list>
 
     <f7-block-title>{{ t('sectionAccount') }}</f7-block-title>
@@ -99,7 +106,7 @@ import { activeTab } from '../js/tab-session.js';
 import { openReports, openDiagnostics, loadAdminCounts } from '../js/adminCounts.js';
 async function pullRefresh(done) { try { await Promise.all([loadUsage({fresh: true}), loadAdminCounts(), loadAgentPreferences().catch(() => {})]); } finally { done(); } }
 import { usageGroups, watchUsage, loadUsage } from '../js/usage.js';
-import {uploadMaxMb,uploadChoicesMb,subagents,autoCompact,autoCompactPresets,handoff,wrapUp,archiveRetentionDays,checklistRetentionDays,compactThreshold,terminalSwitch,openView,terminalTheme,shellTabs,directLink,loadAgentPreferences,saveAgentPreferences} from '../js/agentPreferences.js';
+import {groupsTab,adminTab,uploadMaxMb,uploadChoicesMb,subagents,autoCompact,autoCompactPresets,handoff,wrapUp,archiveRetentionDays,checklistRetentionDays,compactThreshold,terminalSwitch,openView,terminalTheme,shellTabs,directLink,loadAgentPreferences,saveAgentPreferences} from '../js/agentPreferences.js';
 import {directState,onDirectState} from '../js/directLink.js';
 
 const isAdmin = computed(() => currentUser.value?.role === 'admin');
@@ -125,6 +132,11 @@ async function setShellTabs(event){
  const go=async()=>{const was=shellTabs.value;shellTabs.value=value;try{const r=await saveAgentPreferences({shellTabs:value});if(r?.shellTabsWarning)f7.dialog.alert(ct(r.shellTabsWarning));else toast(t('settingsSaved'));}catch(e){shellTabs.value=was;event.target.checked=was;f7.dialog.alert(e.message||t('settingsFailed'));}};
  if(value)return go();
  f7.dialog.confirm(ct('關閉後就不能再開終端機分頁，現在開著的分頁也會關掉。'),ct('關閉終端機分頁？'),go,()=>{event.target.checked=true;});
+}
+// Group chats, or the admin's pages, as a tab of their own, for every admin.
+async function setOwnTab(key,event){
+ const tab=key==='groupsTab'?groupsTab:adminTab,value=event.target.checked,was=tab.value;
+ try{await saveAgentPreferences({[key]:value});toast(t('settingsSaved'));}catch(e){tab.value=was;event.target.checked=was;f7.dialog.alert(e.message||t('settingsFailed'));}
 }
 // The direct link: off ends every one open now; pages go on the usual way.
 async function setDirectLink(event){

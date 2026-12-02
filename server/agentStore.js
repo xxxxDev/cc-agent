@@ -387,7 +387,10 @@ function phoneNavOrder(){const saved=Array.isArray(state.agentSettings?.phoneNav
 // the others are kept as navHidden.
 function navHidden(){const kept=Array.isArray(state.agentSettings?.navHidden)?state.agentSettings.navHidden.filter(k=>NAV_KEYS.includes(k)&&k!=='terminal'&&k!=='transcript'):[];return NAV_KEYS.filter(k=>k==='terminal'?state.agentSettings?.terminalSwitch!==true:k==='transcript'?state.agentSettings?.transcriptSwitch!==true:kept.includes(k));}
 const phoneNavCount=()=>[1,2,3].includes(state.agentSettings?.phoneNavCount)?state.agentSettings.phoneNavCount:2;
-function listPreferences(owner){return {uploadMaxBytes:uploadMaxBytes(),autoSort:autoSort(owner),groups:listGroups(owner),pins:listPins(owner),navOrder:navOrder(),phoneNavOrder:phoneNavOrder(),phoneNavCount:phoneNavCount(),navHidden:navHidden()};}
+// Group chats, and the admin's pages, as a tab of their own in the menu; off, group
+// chats open from the button beside the Agents search and the admin's pages from the Settings tab.
+const groupsTabOn=()=>state.agentSettings?.groupsTab===true,adminTabOn=()=>state.agentSettings?.adminTab===true;
+function listPreferences(owner){return {groupsTab:groupsTabOn(),adminTab:adminTabOn(),uploadMaxBytes:uploadMaxBytes(),autoSort:autoSort(owner),groups:listGroups(owner),pins:listPins(owner),navOrder:navOrder(),phoneNavOrder:phoneNavOrder(),phoneNavCount:phoneNavCount(),navHidden:navHidden()};}
 function setListPreferences(owner,{autoSort:on,groups,pins}={}){
  if(on===undefined&&groups===undefined&&pins===undefined)throw error('沒有要更新的設定');
  if(on!==undefined&&typeof on!=='boolean')throw error('自動排序設定必須是開或關');
@@ -3716,11 +3719,11 @@ function monitorSample(now=Date.now()){
  monitor.sample(agents);return agents;
 }
 setInterval(()=>{try{monitorSample();}catch{}},60_000).unref();
-function getPreferences(owner){return {...(platform.isWin?{scopedAgents:false}:{}),wrapUp:wrapUpSettings(ownerLanguage(owner)),archiveRetentionDays:archiveRetentionDays(),checklistRetentionDays:checklistRetentionDays(),uploadMaxMb:uploadMaxMb(),uploadChoicesMb:attachments.UPLOAD_CHOICES_MB,navOrder:navOrder(),navHidden:navHidden(),phoneNavOrder:phoneNavOrder(),phoneNavCount:phoneNavCount(),compactThreshold:state.agentSettings?.compactThreshold??5,handoff:handoffSetting(),subagents:subagentDefault(),autoCompact:autoCompactDefault(),autoCompactPresets:AUTO_COMPACT_PRESETS,terminalSwitch:state.agentSettings?.terminalSwitch===true,openView:state.agentSettings?.openView==='terminal'?'terminal':'chat',terminalTheme:state.agentSettings?.terminalTheme==='cc-agent'?'cc-agent':'computer',shellTabs:shellTabsOn(),directLink:directLinkOn(),transcriptSwitch:state.agentSettings?.transcriptSwitch===true};}
-function setPreferences(owner,{shellTabs,compactThreshold,handoff,subagents,autoCompact,terminalSwitch,openView,terminalTheme,transcriptSwitch,archiveRetentionDays:retention,checklistRetentionDays:listRetention,uploadMaxMb:uploadMb,wrapUp,navOrder:nav,phoneNavOrder:phoneNav,phoneNavCount:phoneCount,navHidden:hidden,directLink,...rest}={}){let shellTabsWarning='';
+function getPreferences(owner){return {groupsTab:groupsTabOn(),adminTab:adminTabOn(),...(platform.isWin?{scopedAgents:false}:{}),wrapUp:wrapUpSettings(ownerLanguage(owner)),archiveRetentionDays:archiveRetentionDays(),checklistRetentionDays:checklistRetentionDays(),uploadMaxMb:uploadMaxMb(),uploadChoicesMb:attachments.UPLOAD_CHOICES_MB,navOrder:navOrder(),navHidden:navHidden(),phoneNavOrder:phoneNavOrder(),phoneNavCount:phoneNavCount(),compactThreshold:state.agentSettings?.compactThreshold??5,handoff:handoffSetting(),subagents:subagentDefault(),autoCompact:autoCompactDefault(),autoCompactPresets:AUTO_COMPACT_PRESETS,terminalSwitch:state.agentSettings?.terminalSwitch===true,openView:state.agentSettings?.openView==='terminal'?'terminal':'chat',terminalTheme:state.agentSettings?.terminalTheme==='cc-agent'?'cc-agent':'computer',shellTabs:shellTabsOn(),directLink:directLinkOn(),transcriptSwitch:state.agentSettings?.transcriptSwitch===true};}
+function setPreferences(owner,{groupsTab,adminTab,shellTabs,compactThreshold,handoff,subagents,autoCompact,terminalSwitch,openView,terminalTheme,transcriptSwitch,archiveRetentionDays:retention,checklistRetentionDays:listRetention,uploadMaxMb:uploadMb,wrapUp,navOrder:nav,phoneNavOrder:phoneNav,phoneNavCount:phoneCount,navHidden:hidden,directLink,...rest}={}){let shellTabsWarning='';
  // Unsupported settings are refused, never ignored.
  if(Object.keys(rest).length)throw error('不支援的設定：'+Object.keys(rest).join(', '));
- if(shellTabs===undefined&&directLink===undefined&&hidden===undefined&&listRetention===undefined&&uploadMb===undefined&&nav===undefined&&phoneNav===undefined&&phoneCount===undefined&&compactThreshold===undefined&&handoff===undefined&&subagents===undefined&&autoCompact===undefined&&terminalSwitch===undefined&&openView===undefined&&terminalTheme===undefined&&transcriptSwitch===undefined&&retention===undefined&&wrapUp===undefined)throw error('沒有要更新的設定');
+ if(groupsTab===undefined&&adminTab===undefined&&shellTabs===undefined&&directLink===undefined&&hidden===undefined&&listRetention===undefined&&uploadMb===undefined&&nav===undefined&&phoneNav===undefined&&phoneCount===undefined&&compactThreshold===undefined&&handoff===undefined&&subagents===undefined&&autoCompact===undefined&&terminalSwitch===undefined&&openView===undefined&&terminalTheme===undefined&&transcriptSwitch===undefined&&retention===undefined&&wrapUp===undefined)throw error('沒有要更新的設定');
  // Every field is checked before any is saved: a request refused over one field leaves
  // all the others as they were, in memory and on disk.
  // The wrap-up check: on or off, the minutes an agent sits idle first, and its words
@@ -3750,6 +3753,7 @@ function setPreferences(owner,{shellTabs,compactThreshold,handoff,subagents,auto
  if(terminalTheme!==undefined&&!['computer','cc-agent'].includes(terminalTheme))throw error('終端機配色必須是跟隨電腦或 CC Agent');
  // Whether the conversation's navbar offers the Transcript column; off until an admin switches it on. Its routes stay admin-only either way.
  if(transcriptSwitch!==undefined&&typeof transcriptSwitch!=='boolean')throw error('Transcript 檢視設定必須是開或關');
+ for(const on of [groupsTab,adminTab])if(on!==undefined&&typeof on!=='boolean')throw error('獨立選項頁設定必須是開或關');
  if(directLink!==undefined&&typeof directLink!=='boolean')throw error('直連設定必須是開或關');
  const checkedSubagents=subagents!==undefined?subagentCheck(subagents):undefined;
  if(autoCompact!==undefined)autoCompactCheck(autoCompact);
@@ -3788,6 +3792,8 @@ function setPreferences(owner,{shellTabs,compactThreshold,handoff,subagents,auto
   if(!saved)shellTabsWarning='終端機分頁的設定沒能寫入，服務重新啟動後會回到原本的設定。';
   else if(!closed)shellTabsWarning='終端機分頁已關閉，但有些已開的分頁沒能結束，請重新整理後再試一次。';
  }
+ if(groupsTab!==undefined)state.agentSettings={...state.agentSettings,groupsTab};
+ if(adminTab!==undefined)state.agentSettings={...state.agentSettings,adminTab};
  if(openView!==undefined)state.agentSettings={...state.agentSettings,openView};
  if(terminalTheme!==undefined)state.agentSettings={...state.agentSettings,terminalTheme};
  if(transcriptSwitch!==undefined)state.agentSettings={...state.agentSettings,transcriptSwitch};

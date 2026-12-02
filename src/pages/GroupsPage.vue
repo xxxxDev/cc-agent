@@ -1,10 +1,10 @@
 <template>
-  <!-- Group chats: several agents in one room, on
-       a tab of their own, apart from the Agents list. -->
+  <!-- Group chats: several agents in one room, apart from
+       the Agents list: from its button, or on a tab of their own (js/agentsSide.js). -->
   <f7-page name="groups" class="page-large-static" @page:afterin="load" @page:position="onPosition">
     <f7-navbar large>
       <!-- Edit drags the groups into the owner's order, as on the Agents list. -->
-      <f7-nav-left v-if="groups.length > 1"><f7-link class="group-edit" :aria-label="ct('編輯群組順序')" @click="toggleEdit">{{ editMode ? 'Done' : 'Edit' }}</f7-link></f7-nav-left>
+      <f7-nav-left v-if="groupsInAgents || groups.length > 1"><f7-link v-if="groupsInAgents" class="groups-back" icon-only :aria-label="ct('返回 Agents')" @click="leaveGroups"><i class="icon icon-back" /></f7-link><f7-link v-if="groups.length > 1" class="group-edit" :aria-label="ct('編輯群組順序')" @click="toggleEdit">{{ editMode ? 'Done' : 'Edit' }}</f7-link></f7-nav-left>
       <f7-nav-title sliding>{{ t('tabGroups') }}</f7-nav-title>
       <f7-nav-right><f7-link icon-only icon-f7="plus" class="group-add" :aria-label="ct('新增群組')" @click="openForm()" /></f7-nav-right>
       <f7-nav-title-large>{{ t('tabGroups') }}</f7-nav-title-large>
@@ -46,6 +46,8 @@ import { avatarShape, defaultAvatar } from '../js/avatarShape.js';
 import { activeTab } from '../js/tab-session.js';
 import { groups, viewingGroup, loadGroups, removeGroup, reorderGroups, updateGroup } from '../js/groups.js';
 import { listIsColumn } from '../js/listDetail.js';
+import { groupsInAgents } from '../js/agentsSide.js';
+import { leaveGroups, watchEdgeSwipe } from '../js/groupsSlide.js';
 import GroupForm from '../components/GroupForm.vue';
 
 // The lead, or the first member if the lead is gone.
@@ -96,8 +98,9 @@ function remove(g) {
 }
 // Kept current while the tab is in front: a reply changes a row's preview.
 const onChanged = () => { if (activeTab.value === 'view-groups') load(); };
-onMounted(() => { load(); window.addEventListener('cc-agent-changed', onChanged); });
-onBeforeUnmount(() => window.removeEventListener('cc-agent-changed', onChanged));
+let offSwipe = null;
+onMounted(() => { offSwipe = watchEdgeSwipe(document.getElementById('view-groups')); load(); window.addEventListener('cc-agent-changed', onChanged); });
+onBeforeUnmount(() => { offSwipe?.(); window.removeEventListener('cc-agent-changed', onChanged); });
 watch(activeTab, (tab) => { if (tab === 'view-groups') load(); });
 </script>
 

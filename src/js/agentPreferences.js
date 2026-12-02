@@ -54,6 +54,18 @@ const takePhoneCount = (v) => { if ([1, 2, 3].includes(v) && v !== phoneNavCount
 export const navHidden = ref([]);
 const takeNavHidden = (v) => { if (!Array.isArray(v)) return; const next = NAV_KEYS.filter((k) => v.includes(k)); if (JSON.stringify(next) !== JSON.stringify(navHidden.value)) navHidden.value = next; };
 export const navShown = (key) => (key === 'terminal' ? terminalSwitch.value : key === 'transcript' ? transcriptSwitch.value : !navHidden.value.includes(key));
+// Group chats, and the admin's pages, as a tab of their own (Appearance on the Admin page).
+// Kept on this device too, so the menu opens as it was left rather than changing once they are read.
+const readTab = (key) => { try { return localStorage.getItem(key) === '1'; } catch { return false; } };
+export const groupsTab = ref(readTab('groupsTab'));
+export const adminTab = ref(readTab('adminTab'));
+function takeTabs(preferences) {
+  for (const [key, tab] of [['groupsTab', groupsTab], ['adminTab', adminTab]]) {
+    if (typeof preferences?.[key] !== 'boolean') continue;
+    tab.value = preferences[key];
+    try { localStorage.setItem(key, tab.value ? '1' : '0'); } catch { /* storage is optional */ }
+  }
+}
 export const preferencesLoaded = ref(false);
 export const scopedAgents = ref(null);
 
@@ -75,6 +87,7 @@ function absorb(preferences) {
   checklistRetentionDays.value = Number.isInteger(preferences.checklistRetentionDays) ? preferences.checklistRetentionDays : null;
   if (Number.isInteger(preferences.uploadMaxMb)) { uploadMaxMb.value = preferences.uploadMaxMb; uploadMaxBytes.value = preferences.uploadMaxMb * 1024 * 1024; }
   if (Array.isArray(preferences.uploadChoicesMb)) uploadChoicesMb.value = preferences.uploadChoicesMb;
+  takeTabs(preferences);
   takeNavHidden(preferences.navHidden);
   scopedAgents.value = typeof preferences.scopedAgents === 'boolean' ? preferences.scopedAgents : null;
   preferencesLoaded.value = true;
@@ -99,6 +112,7 @@ export const listPins = ref([]);
 export function absorbList(preferences) {
   autoSort.value = preferences?.autoSort === true;
   if (Number.isSafeInteger(preferences?.uploadMaxBytes) && preferences.uploadMaxBytes > 0) uploadMaxBytes.value = preferences.uploadMaxBytes;
+  takeTabs(preferences);
   takeNavOrder(preferences?.navOrder);
   takeNavHidden(preferences?.navHidden);
   takePhoneCount(preferences?.phoneNavCount);

@@ -1055,3 +1055,8 @@ html .ios .toast.toast-top .toast-content {
    down in the phone's bottom bar. */
 i.icon:has(> svg.terminal-icon-svg) { display: inline-flex; align-items: center; justify-content: center; line-height: 1; }
 svg.terminal-icon-svg { display: block; width: 1em; height: 1em; flex: 0 0 auto; }
+
+/* The group list sliding over the Agents list and back (js/groupsSlide.js): both
+ * views drawn, the groups on top, only while one moves. */
+.views.tabs > .view.groups-under { display: block !important; position: absolute; inset: 0; z-index: 0; pointer-events: none; }
+.views.tabs > .view.groups-over { display: block !important; position: absolute; inset: 0; z-index: 1; box-shadow: -12px 0 32px rgba(0, 0, 0, .25); }

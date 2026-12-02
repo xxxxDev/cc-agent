@@ -1,7 +1,7 @@
 <template>
   <f7-page name="settings" class="page-large-static">
     <f7-navbar large :title="t('tabSettings')">
-      <template v-if="currentUser?.role === 'admin'" #right><SettingsSwitch :side="SETTINGS_TAB"/></template>
+      <template v-if="currentUser?.role === 'admin' && !adminTab" #right><SettingsSwitch :side="SETTINGS_TAB"/></template>
     </f7-navbar>
 
     <!-- Grouped as Agent, System and Account. -->
@@ -124,7 +124,7 @@ import GlassDropdown from '../components/GlassDropdown.vue';
 import SettingsSwitch from '../components/SettingsSwitch.vue';
 import { SETTINGS_TAB } from '../js/settingsSide.js';
 
-import {autoSort,loadListPreferences,saveListPreferences} from '../js/agentPreferences.js';
+import {adminTab,autoSort,loadListPreferences,saveListPreferences} from '../js/agentPreferences.js';
 onMounted(async()=>{try{await loadListPreferences();}catch{}});
 // Whether one's own Agents list puts the latest conversation first; off by default.
 async function saveAutoSort(on){

@@ -7,6 +7,8 @@
   <div class="agent-search-row">
    <f7-searchbar class="agent-search" :inline="true" :disable-button="false" :clear-button="true" :placeholder="ct('搜尋 Agent 或聊天記錄')" :value="search" @input="search=$event.target.value" @searchbar:clear="search=''"/>
    <a class="link agent-source" href="#" role="button" :aria-label="labelled(ct('Agent 來源'),sourceLabel)" :title="sourceLabel" @click.prevent="openSources($event)"><img v-if="sourceIcon" :src="sourceIcon" alt="" width="42" height="42"/><i v-else class="icon f7-icons">ellipsis_circle</i></a>
+   <!-- Group chats, beside the source, while they have no tab of their own (js/agentsSide.js). -->
+   <a v-if="groupsInAgents&&!embedded" class="link agent-groups" href="#" role="button" :aria-label="ct('群聊')" :title="ct('群聊')" @click.prevent="openGroups"><i class="icon f7-icons">person_3_fill</i></a>
   </div>
   <GlassDropdown :open="sourcesOpen" :point="sourcesPoint" :items="listSources" :selected="listSource" @close="sourcesOpen=false" @select="chooseSource"/>
   <f7-block v-if="error" role="alert">{{error}}</f7-block>
@@ -89,7 +91,7 @@
 
 </template>
 <script>
-import {inject,ref,computed,nextTick} from "vue";import {listIsColumn} from "../js/listDetail.js";import GlassDropdown from "../components/GlassDropdown.vue";import {f7} from "framework7-vue";import TerminalPane from "../TerminalPane.vue";import MessageSearchResults from "../components/MessageSearchResults.vue";import {startGroupDrag} from "../js/groupDrag.js";import {fenceSourceDrag} from "../js/sourceFence.js";import {avatarShape,defaultAvatar} from "../js/avatarShape.js";import {labelled} from "../js/agent-i18n.js";export default {components:{TerminalPane,MessageSearchResults,GlassDropdown},mounted(){for(const name of ['pointerdown','touchstart','mousedown'])this.$el.addEventListener(name,fenceSourceDrag,{capture:true,passive:true});},beforeUnmount(){for(const name of ['pointerdown','touchstart','mousedown'])this.$el.removeEventListener(name,fenceSourceDrag,{capture:true});},directives:{focus:{mounted:el=>{el.focus();el.select?.();}}},setup(){const w=inject("workspace");
+import {inject,ref,computed,nextTick} from "vue";import {listIsColumn} from "../js/listDetail.js";import {groupsInAgents} from "../js/agentsSide.js";import {enterGroups} from "../js/groupsSlide.js";import {embedded} from "../js/embed.js";import GlassDropdown from "../components/GlassDropdown.vue";import {f7} from "framework7-vue";import TerminalPane from "../TerminalPane.vue";import MessageSearchResults from "../components/MessageSearchResults.vue";import {startGroupDrag} from "../js/groupDrag.js";import {fenceSourceDrag} from "../js/sourceFence.js";import {avatarShape,defaultAvatar} from "../js/avatarShape.js";import {labelled} from "../js/agent-i18n.js";export default {components:{TerminalPane,MessageSearchResults,GlassDropdown},mounted(){for(const name of ['pointerdown','touchstart','mousedown'])this.$el.addEventListener(name,fenceSourceDrag,{capture:true,passive:true});},beforeUnmount(){for(const name of ['pointerdown','touchstart','mousedown'])this.$el.removeEventListener(name,fenceSourceDrag,{capture:true});},directives:{focus:{mounted:el=>{el.focus();el.select?.();}}},setup(){const w=inject("workspace");
  // While an agent is answering, its light turns into a small spinner, on this list
  // only: the conversation has its typing bubble.
  // Work left running in the background (a subagent, a command) spins too, after
@@ -124,6 +126,7 @@ import {inject,ref,computed,nextTick} from "vue";import {listIsColumn} from "../
  const swipeStart=(e,c)=>{quiet(e);w.startAgent(c);};
  const swipeDelete=(e,c)=>{quiet(e);w.deleteConversation(c);};
  const sourcesOpen=ref(false),sourcesPoint=ref({clientX:0,clientY:0});
+ const openGroups=()=>enterGroups();
  const openSources=e=>{sourcesPoint.value={clientX:e?.clientX??0,clientY:e?.clientY??0};sourcesOpen.value=!sourcesOpen.value;};
  const current=computed(()=>w.listSources.value.find(s=>s.value===w.listSource.value));
  const sourceIcon=computed(()=>current.value?.icon||null),sourceLabel=computed(()=>current.value?.label||'');
@@ -131,7 +134,7 @@ import {inject,ref,computed,nextTick} from "vue";import {listIsColumn} from "../
  // message, so the list says who waits on the owner.
  // Only an admin answers such menus (ConversationPage's TerminalPromptCard).
  const waitingChoice=c=>{const p=c.terminalPrompt;if(!p||w.user.value?.role!=='admin')return '';const what=(p.title||'').replace(/^[☐☒✔\s]+/,'').trim()||p.body?.split('\n')[0]?.trim()||p.options?.[0]?.label||'';return w.ct('終端機在等你選擇')+(what?'：'+what:'');};
- return {...w,labelled,fromColumn,onPosition,waitingChoice,sourcesOpen,sourcesPoint,openSources,sourceIcon,sourceLabel,thinking,presenceLabel,startGroupDrag,avatarShape,defaultAvatar,openDeleted,isStopped,swipePause,swipeStart,swipeDelete,swiped,justSwiped};}};
+ return {...w,groupsInAgents,embedded,openGroups,labelled,fromColumn,onPosition,waitingChoice,sourcesOpen,sourcesPoint,openSources,sourceIcon,sourceLabel,thinking,presenceLabel,startGroupDrag,avatarShape,defaultAvatar,openDeleted,isStopped,swipePause,swipeStart,swipeDelete,swiped,justSwiped};}};
 </script>
 
 <style scoped>
@@ -139,6 +142,8 @@ import {inject,ref,computed,nextTick} from "vue";import {listIsColumn} from "../
 .agent-search {flex:1;}
 /* On a computer the row takes the list's own column, as the inset lists do in skin.css. */
 @media (min-width:1024px){.agent-search-row{max-width:min(828px,calc(100% - 32px));margin-left:auto;margin-right:auto;padding:0;}}
+.agent-groups {flex-shrink:0;width:44px;height:44px;border-radius:100px;display:flex;align-items:center;justify-content:center;background:var(--cc-glass-fill-subtle);box-shadow:var(--cc-shadow-ring-inset);color:inherit;}
+.agent-groups .icon {font-size:21px;}
 .agent-source {flex-shrink:0;width:42px;height:42px;}
 .agent-source img {width:42px;height:42px;border-radius:100px;display:block;}
 .agent-source .icon {font-size:42px;}

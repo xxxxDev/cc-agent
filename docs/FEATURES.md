@@ -27,7 +27,7 @@ This is the full tour. The [README](../README.md) is the short version.
 - **Mark all read.** In Edit, the select-all row ends with a checkmark that marks every one of your own agents read.
 - **Pin.** In Edit, a tap on a row chooses it, and the pin button left of **Mark all read** pins the chosen agents. They move into a **Pinned** section at the top, in the order you pinned them, newest last, and outside Edit show a small pin after the name. When every chosen agent is already pinned, the same button is **Unpin**, and each goes back to its group and its place. Pins are kept for each account. Every account chooses its own agents, to pin them or mark them read; pausing, starting, restarting and deleting several at once stay with admins. In Edit, each row's red delete button sits at the right, before the drag handle. A long name ends in an ellipsis before it. On a phone, Edit hides the trash and + buttons so the top bar fits.
 - **List on the left, chat on the right.** On by default on a computer; switch it off in Settings (this device only). In a window at least 1280px wide, a tap on an agent narrows the list into a column on the left and opens the chat on the right; a tap on another agent in the column switches the chat, and the back arrow widens the list again. Drag the column's edge to size it, as split view's dividers drag: an accent line shows on hover, the column stays at least 260px wide and always leaves 560px to the chat, the width is remembered on the device, and a double click puts it back. Edit works inside the column, with the chat still open.
-- **Groups work the same way.** The Groups list narrows into the same column, with the group room on the right; a tap on another group switches the room, each room keeps its own draft, and the column shares the Agents tab's width.
+- **Groups work the same way.** The group list, opened from the group button beside the Agents search, narrows into the same column, with the group room on the right; a tap on another group switches the room, each room keeps its own draft, and the column shares the Agents tab's width.
 
 
 <p align="center">
@@ -107,7 +107,7 @@ This is the full tour. The [README](../README.md) is the short version.
 
 ## Groups
 
-- **Group chats.** Put several agents in one room and choose a lead.
+- **Group chats.** Put several agents in one room and choose a lead. The group button beside the Agents search opens them; on a phone, swipe from the left edge to go back. An admin can give them a tab of their own instead (**Admin → Appearance**).
 - **Who answers.** A message goes to the members it opens with `@`, to everyone with `@All`, or otherwise to the lead. What members send one another shows in the group too.
 - **Reply in a group.** A message of the room can be replied to as in an agent's chat: the reply button, a swipe or the long-press menu. The members it goes to are told which message you answer, with its first words.
 - **One answer for several messages.** An agent can close several messages of the same group with one answer there.
@@ -315,7 +315,8 @@ Not on Windows.
 - **Sheets that pull down.** On a phone, every popup opens as an iOS-style pushed card: Agent Profile, To-do list, Usage stats, search, New agent, the group form, a group room's to-dos and search, a schedule, a security source's details and a user's agent access. The card stands almost full height with a grabber at its top and a round ✕ at the top left, and the page behind steps back and darkens. Pull one down or tap ✕ to close it, as on iOS. A form with unsaved changes (Agent Profile, the group form, a schedule, a user's agent access) asks Keep editing or Discard first, whether you pull it down, tap ✕ or tap outside it. The group room's terminal still opens full screen.
 - **A phone layout like iOS 26.** On a phone, the navbar and the page sides match the iPhone's own apps: the buttons at the top, and lists, cards and titles 20px from the edges.
 - **Blue for highlights, orange for warnings.** Cards, the working dots, search matches and a message you jump to are blue. Orange is kept for what needs your attention: limits, signing in again, permission prompts and high usage.
-- **Settings and Admin in one tab.** An admin switches between the two at the top right, with a count of the scope reports and diagnostics that wait; the tab opens on the side used last, remembered for each account on each device. Everyone else has Settings alone.
+- **Settings and Admin in one tab.** An admin switches between the two at the top right, with a count of the scope reports and diagnostics that wait; the tab opens on the side used last, remembered for each account on each device. Everyone else has Settings alone. An admin can give the Admin page a tab of its own instead (**Admin → Appearance**).
+- **Appearance.** A group on the Admin page: group chats in their own tab and Admin in its own tab (both off by default), the conversation buttons, what an agent opens on, the terminal's colours and terminal tabs.
 - **A sidebar that folds.** On a computer, fold the sidebar to a rail of icons with the handle on its edge, or keep **Auto-collapse the menu on a computer** on (the default; switch it off in Settings) so it opens only while the mouse is on it.
 - **Light and dark themes**, English and Traditional Chinese.
 - **The computer's own screen** is not part of CC Agent: to see and control a Mac from a phone, use [castpane](https://github.com/xxxxDev/castpane).
