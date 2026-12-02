@@ -1,8 +1,8 @@
 <template>
- <f7-popup :opened="newOpen" :swipe-to-close="sheetSwipe" :push="sheetSwipe" @popup:closed="newOpen&&closeNew()" class="agent-create" :class="{'sheet-swipe':sheetSwipe}"><div v-if="sheetSwipe" class="sheet-grabber" aria-hidden="true"/><f7-view><f7-page>
+ <f7-popup ref="newPopup" :opened="newOpen" :close-by-backdrop-click="false" :swipe-to-close="sheetSwipe" :push="sheetSwipe" @popup:closed="newOpen&&closeNew()" class="agent-create" :class="{'sheet-swipe':sheetSwipe}"><div v-if="sheetSwipe" class="sheet-grabber" aria-hidden="true"/><f7-view><f7-page>
   <!-- Laid out like Agent Profile: close at the left,
        create at the right, cards of one width, and what explains a row is its hover hint. -->
-  <f7-navbar><f7-nav-left><f7-link icon-only icon-f7="xmark" :class="{disabled:busy}" :aria-label="ct('關閉')" @click="closeNew"/></f7-nav-left><f7-nav-title>{{ct('新增 agent')}}</f7-nav-title><f7-nav-right><f7-link icon-only icon-f7="checkmark_alt" class="agent-create-go" :class="{disabled:busy||!newProfile.title.trim()}" :aria-label="ct('建立 Agent')" :title="ct('建立 Agent')" @click="!busy&&newProfile.title.trim()&&create()"/></f7-nav-right></f7-navbar>
+  <f7-navbar><f7-nav-left><f7-link icon-only icon-f7="xmark" :class="{disabled:busy}" :aria-label="ct('關閉')" @click="!busy&&requestCloseNew()"/></f7-nav-left><f7-nav-title>{{ct('新增 agent')}}</f7-nav-title><f7-nav-right><f7-link icon-only icon-f7="checkmark_alt" class="agent-create-go" :class="{disabled:busy||!newProfile.title.trim()}" :aria-label="ct('建立 Agent')" :title="ct('建立 Agent')" @click="!busy&&newProfile.title.trim()&&create()"/></f7-nav-right></f7-navbar>
   <!-- Measured, so that on a computer the sheet is as tall as what it holds. -->
   <div ref="newBody" class="agent-create-body">
   <AgentProfileFields v-if="newOpen" v-model="newProfile" :collapsed="false" :admin="user?.role==='admin'" :show-access="user?.role==='admin'" :allow-full="personal"/>
@@ -59,7 +59,7 @@ import MessageSearchResults from "./MessageSearchResults.vue";
 import ChecklistPanel,{askNewChecklist} from "./ChecklistPanel.vue";
 import FilesPanel from "./FilesPanel.vue";
 import ContextUsagePanel from "./ContextUsagePanel.vue";
-import {inject,computed,ref,watch,onBeforeUnmount} from "vue";import {f7} from "framework7-vue";import GlassDropdown from "./GlassDropdown.vue";import {parseAgentJson} from "../js/agentImport.js";import {ct} from "../js/agent-i18n.js";import {sheetSwipe,guardSheet} from "../js/sheetSwipe.js";
+import {inject,computed,ref,watch,nextTick,onBeforeUnmount} from "vue";import {f7} from "framework7-vue";import GlassDropdown from "./GlassDropdown.vue";import {parseAgentJson} from "../js/agentImport.js";import {ct} from "../js/agent-i18n.js";import {sheetSwipe,guardSheet,closeAsking} from "../js/sheetSwipe.js";
 export default {components:{GlassDropdown,AgentProfileFields,AgentProfilePanel,MessageSearchResults,ChecklistPanel,FilesPanel,ContextUsagePanel},setup(){const w=inject("workspace");
  // Its items are fixed as it opens, so they stay as they were while it fades out after a choice.
  const rowMenuItems=ref([]);
@@ -69,10 +69,10 @@ export default {components:{GlassDropdown,AgentProfileFields,AgentProfilePanel,M
  // A server that cannot fence an agent (Windows: Claude Code has no sandbox there, see
  // channel/platform.cjs) would refuse a scoped one at its first start. An admin's new agent
  // starts with full access instead, and the form says why.
- watch([()=>w.newOpen.value,scopedAgents],([open,scoped])=>{if(open&&personal.value&&scoped===false&&!w.newProfile.value.access?.full)w.newProfile.value={...w.newProfile.value,access:{...w.newProfile.value.access,full:true}};});
+ watch([()=>w.newOpen.value,scopedAgents],([open,scoped])=>{if(open&&personal.value&&scoped===false&&!w.newProfile.value.access?.full){const clean=!newDirty();w.newProfile.value={...w.newProfile.value,access:{...w.newProfile.value.access,full:true}};if(clean)nextTick(takeNewBase);}});
  const importText=ref(""),importNote=ref(""),importDone=ref(false),importRow=ref(null);
  // Each opening of the sheet starts the import empty.
- watch(()=>w.newOpen.value,open=>{if(open){importText.value="";importNote.value="";importDone.value=false;}});
+ watch(()=>w.newOpen.value,open=>{if(open){importText.value="";importNote.value="";importDone.value=false;takeNewBase();}});
  // The sheet's height follows its content on a computer, up to the window's; a phone's
  // popup is the whole screen and ignores the variable.
  const newBody=ref(null);let bodyWatch=null;
@@ -84,6 +84,15 @@ export default {components:{GlassDropdown,AgentProfileFields,AgentProfilePanel,M
  function stopSheetWatch(){bodyWatch?.disconnect();bodyWatch=null;newBody.value?.closest('.popup')?.style.removeProperty('--f7-popup-tablet-height');}
  watch([newBody,()=>w.newOpen.value],([el,open])=>{stopSheetWatch();if(el&&open){fitSheet();if(typeof ResizeObserver!=='undefined'){bodyWatch=new ResizeObserver(fitSheet);bodyWatch.observe(el);}}},{flush:'post'});
  onBeforeUnmount(stopSheetWatch);
+ // A new agent's ✕, a backdrop tap and a pull down ask first about what was typed, as the
+ // form sheets do; the model and effort follow the setting by themselves, so they do not count.
+ const newPopup=ref(null);
+ const newTyped=()=>{const p=w.newProfile.value;return JSON.stringify([p.title,p.description,p.memory,p.resumeSessionId||'',p.access||null,importText.value]);};
+ const newDirty=()=>w.newOpen.value&&newTyped()!==newBase;
+ let newBase='';
+ const takeNewBase=()=>{newBase=newTyped();};
+ const requestCloseNew=closeAsking(newDirty,()=>w.closeNew());
+ guardSheet(newPopup,{dirty:newDirty,request:requestCloseNew});
  // Agent Profile closes only through closeProfile, which asks first about unsaved changes:
  // a backdrop tap and a pull down with changes go through it too (sheetSwipe.js, shared by
  // every sheet).
@@ -106,7 +115,7 @@ export default {components:{GlassDropdown,AgentProfileFields,AgentProfilePanel,M
  async function onImportFile(e){const f=e.target.files?.[0];e.target.value="";if(!f)return;if(f.size>200000){importDone.value=false;importNote.value=ct("檔案太大");return;}applyImport(await f.text());}
  function focusSearch(){document.querySelector('.message-search-popup .message-search-input input')?.focus();}
  async function pickFound(hit){w.searchOpen.value=false;await w.showMessage(hit.conversationId,hit.messageId);}
- return {...w,newChecklist:()=>askNewChecklist(w),sheetSwipe,infoPopup,personal,importText,importNote,importDone,importRow,newBody,applyImport,onImportFile,focusSearch,pickFound,
+ return {...w,newChecklist:()=>askNewChecklist(w),sheetSwipe,newPopup,requestCloseNew,infoPopup,personal,importText,importNote,importDone,importRow,newBody,applyImport,onImportFile,focusSearch,pickFound,
  rowMenuItems,
  menuAction(value){const c=w.menuConversation.value;if(!c)return;if(value==="pin")w.togglePin(c);if(value==="rename")w.renameConversation(c);if(value==="remove")w.deleteConversation(c);w.menuConversation.value=null;}}}};
 </script>

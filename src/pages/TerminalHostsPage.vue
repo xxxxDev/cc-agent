@@ -71,10 +71,10 @@
 
     <!-- A pushed card on a phone with its grabber, pulled down to close, as 新增 agent is
          (AgentOverlays.vue): close at the left, the title, a tick to save at the right. -->
-    <f7-popup class="host-form-popup" :class="{ 'sheet-swipe': sheetSwipe }" :opened="formOpen" :swipe-to-close="sheetSwipe" :push="sheetSwipe" @popup:closed="formOpen = false"><div v-if="sheetSwipe" class="sheet-grabber" aria-hidden="true" /><f7-view>
+    <f7-popup ref="formPopup" class="host-form-popup" :class="{ 'sheet-swipe': sheetSwipe }" :opened="formOpen" :close-by-backdrop-click="false" :swipe-to-close="sheetSwipe" :push="sheetSwipe" @popup:closed="formOpen = false"><div v-if="sheetSwipe" class="sheet-grabber" aria-hidden="true" /><f7-view>
       <f7-page>
         <f7-navbar>
-          <f7-nav-left><f7-link icon-only icon-f7="xmark" popup-close :aria-label="ct('關閉')" /></f7-nav-left>
+          <f7-nav-left><f7-link icon-only icon-f7="xmark" :aria-label="ct('關閉')" @click="closeForm()" /></f7-nav-left>
           <f7-nav-title>{{ form.id ? ct('編輯主機') : ct('新增主機') }}</f7-nav-title>
           <f7-nav-right><f7-link icon-only icon-f7="checkmark_alt" class="host-form-save" :class="{ disabled: saving || !form.host.trim() }" :aria-label="form.id ? ct('保存') : ct('新增')" :title="form.id ? ct('保存') : ct('新增')" @click="!saving && form.host.trim() && saveForm()" /></f7-nav-right>
         </f7-navbar>
@@ -107,7 +107,7 @@ import { hostMessage } from '../js/hostText.js';
 import { listIsColumn, listDetailActive } from '../js/listDetail.js';
 import { startGroupDrag } from '../js/groupDrag.js';
 import { viewingHost, openHost, closeHost } from '../js/hostView.js';
-import { sheetSwipe } from '../js/sheetSwipe.js';
+import { sheetSwipe, guardSheet, closeAsking } from '../js/sheetSwipe.js';
 
 const vFocus = { mounted: (el) => el.focus() };
 const fmt = (text, vars) => ct(text).replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
@@ -254,8 +254,14 @@ const formOpen = ref(false), saving = ref(false), formError = ref('');
 const form = reactive({ id: '', from: '', name: '', host: '', user: '', port: '', identityFile: '' });
 function openForm(h) {
   Object.assign(form, { id: h?.id || '', from: h?.kind === 'config' ? h.name : h?.from || '', name: h?.name || '', host: h?.host || '', user: h?.user || '', port: h?.port && h.port !== 22 ? String(h.port) : '', identityFile: h?.identityFile || '' });
-  formError.value = ''; formOpen.value = true;
+  formError.value = ''; formOpened = JSON.stringify(form); formOpen.value = true;
 }
+// Its ✕, a backdrop tap and a pull down ask first about what was typed (sheetSwipe.js).
+let formOpened = '';
+const formPopup = ref(null);
+const formDirty = () => formOpen.value && JSON.stringify(form) !== formOpened;
+const closeForm = closeAsking(formDirty, () => { formOpen.value = false; });
+guardSheet(formPopup, { dirty: formDirty, request: closeForm });
 async function saveForm() {
   if (saving.value) return;
   saving.value = true; formError.value = '';
