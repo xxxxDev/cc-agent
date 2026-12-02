@@ -485,7 +485,6 @@ function onMarkdownClick(event){
 /* A link in a reply reads as a link, in a blue fitted to each theme; on the sent
    bubble, whose colour the user picks, it keeps the text colour, underlined. */
 :deep(.message-received .message-markdown a) {color:#0969da;text-decoration-color:currentColor;}
-:global(html.dark) .message-list :deep(.message-received .message-markdown a) {color:#58a6ff;}
 .message-markdown :deep(.md-scroll) {max-width:100%;overflow-x:auto;margin:0 0 .7em;}
 .message-markdown :deep(.md-scroll.more-right) {-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 32px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 32px),transparent);}
 .message-markdown :deep(.md-scroll.more-left) {-webkit-mask-image:linear-gradient(to left,#000 calc(100% - 32px),transparent);mask-image:linear-gradient(to left,#000 calc(100% - 32px),transparent);}
@@ -580,4 +579,8 @@ function onMarkdownClick(event){
 .bubble-menu-backdrop.shown .bubble-menu button:active {opacity:.6;transition-duration:0s;transition-delay:0s;}
 .bubble-menu button .icon {font-size:20px;}
 @media (prefers-reduced-motion:reduce) {.bubble-menu-dim,.bubble-menu-backdrop.shown .bubble-menu-dim,.bubble-lift > .message-content,.bubble-menu-backdrop.shown .bubble-lift > .message-content,.bubble-menu button,.bubble-menu-backdrop.shown .bubble-menu button {transition:none;}.bubble-menu button {transform:none;}}
+</style>
+<style>
+/* Unscoped: a scoped :global(html.dark) .x compiles to html.dark alone (ReplyQuote.vue). */
+html.dark .message-list .message-received .message-markdown a {color:#58a6ff;}
 </style>
