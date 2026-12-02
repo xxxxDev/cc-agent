@@ -98,6 +98,15 @@
     background: var(--f7-page-bg-color);
     box-shadow: 0 -12px 0 var(--f7-page-bg-color), 0 10px 0 var(--f7-page-bg-color);
   }
+  /* Edit's row of buttons stays under it. */
+  html.list-detail-on #view-chat > .page[data-name="chats"].page-previous:has(+ .page[data-name="conversation"]) .page-content > .select-all-row,
+  html.list-detail-on #view-terminal > .page[data-name="terminal-hosts"].page-previous:has(+ .page[data-name="terminal-host"]) .page-content > .hosts-edit-row {
+    position: sticky;
+    top: calc(var(--pinned-search-height, 44px) + 10px - var(--f7-navbar-large-title-height, 52px));
+    z-index: 2;
+    background: var(--f7-page-bg-color);
+    box-shadow: 0 6px 0 var(--f7-page-bg-color);
+  }
   /* The column's edge can be dragged (listDetail.js startListColumnResize); while it is, nothing
    * eases, so the column follows the pointer. */
   html.list-detail-on #view-chat > .page[data-name="chats"].page-previous + .page[data-name="conversation"] .list-column-divider,
@@ -374,7 +383,7 @@
 }
 
 /* On a phone the search row of the Agents, Groups and Terminal lists stays under the navbar too
- * while the list scrolls, as in the column above. */
+ * while the list scrolls, as in the column above, and Edit's row of buttons under it. */
 @media (max-width: 767px) {
   #view-chat > .page[data-name="chats"] > .page-content > .agent-search-row,
   #view-groups > .page[data-name="groups"] > .page-content > .group-search-row,
@@ -384,5 +393,13 @@
     z-index: 3;
     background: var(--f7-page-bg-color);
     box-shadow: 0 -12px 0 var(--f7-page-bg-color), 0 10px 0 var(--f7-page-bg-color);
+  }
+  #view-chat > .page[data-name="chats"] > .page-content > .select-all-row,
+  #view-terminal > .page[data-name="terminal-hosts"] > .page-content > .hosts-edit-row {
+    position: sticky;
+    top: calc(var(--pinned-search-height, 44px) + 10px - var(--f7-navbar-large-title-height, 52px));
+    z-index: 2;
+    background: var(--f7-page-bg-color);
+    box-shadow: 0 6px 0 var(--f7-page-bg-color);
   }
 }
