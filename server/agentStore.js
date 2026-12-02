@@ -2676,6 +2676,8 @@ function bridge(c,action,data={}) {
   const failureKey=typeof data.eventKey==='string'?data.eventKey.slice(0,200):'';
   if(failureKey&&(g.failureKeys||[]).includes(failureKey))return {ok:true};
   if(failureKey)g.failureKeys=[...(g.failureKeys||[]),failureKey].slice(-32);
+  // The transcript may have no end for this turn (transcript.js overUnrecorded).
+  g.turnFailedAt=Date.now();
   permissions.cancel(g);asksWait(g);
   delete g.stopReceipt;
   // A failure ends the batch already taken, without dropping questions still queued for the next turn.

@@ -130,6 +130,7 @@ const blank = () => ({
   sends: new Map(),
   tools: 0,
   lastAt: null,
+  lastError: false,
   quotaReset: null,
   compactions: [],
   terminal: terminalTurns.blank(),
@@ -270,8 +271,19 @@ function trackTurn(state, record) {
     state.turnOpen = false; state.stopBlocked = false;
   }
 }
-function inTurn(state, now = Date.now()) {
-  return !!state.turnOpen && (state.running.size > 0 || now - Date.parse(state.lastAt || 0) < TURN_QUIET_MS);
+// Nor does one that ended without end-of-turn records: Claude Code may write none when a
+// turn ends on an API error, nor when its process is replaced, and the page then showed
+// thinking until TURN_QUIET_MS. CC Agent knows both, from the
+// StopFailure hook and from its own launch. Claude Code does not wait for that hook, so a
+// new prompt may be written before it arrives: the failure counts only while the error is
+// still the last thing written. A tool still running keeps its turn through a failure, not
+// through a new process.
+function overUnrecorded(state, run) {
+  const at = Date.parse(state.lastAt || 0);
+  return at <= (run?.launchedAt || 0) || (state.lastError && state.running.size === 0 && at <= (run?.turnFailedAt || 0));
+}
+function inTurn(state, now = Date.now(), run = null) {
+  return !!state.turnOpen && !overUnrecorded(state, run) && (state.running.size > 0 || now - Date.parse(state.lastAt || 0) < TURN_QUIET_MS);
 }
 
 // The skills Claude Code offered the model, as it listed them: a full listing when
@@ -355,6 +367,7 @@ function absorb(state, record) {
   if (!message) return;
   // A prompt is activity too: a turn that has only just opened is in it.
   if (record.timestamp) state.lastAt = record.timestamp;
+  state.lastError = record.type === 'assistant' && record.isApiErrorMessage === true;
   // A new prompt starts a new turn, whoever sent it: an agent resumed from a
   // terminal or a channel plugin's session would otherwise report the whole
   // session's tools as "this turn".
@@ -714,7 +727,7 @@ function progress(stateRoot, conversation) {
   const running = [...state.running.values()].at(-1) || null;
   const now = Date.now();
   const background = liveBackground(state, now);
-  const turn = inTurn(state, now);
+  const turn = inTurn(state, now, current.run);
   const note = turn && state.note ? (state.note.length > NOTE_MAX ? state.note.slice(0, NOTE_MAX) + '…' : state.note) : null;
   return {tool: running?.name || null, detail: running?.detail || null, since: running?.at || null, tools: state.tools, at: state.lastAt, background, inTurn: turn,
     turnSince: turn ? state.turnSince || null : null, note};
@@ -742,7 +755,7 @@ function currentWork(stateRoot, conversation, now = false) {
   if (state === LATER) return {...none, inTurn: true, catching: true};
   if (!state) return none;
   const jobs = liveBackground(state);
-  return {inTurn: inTurn(state), background: jobs.length, subagents: jobs.filter(j => j.kind === 'subagent').length,
+  return {inTurn: inTurn(state, Date.now(), run), background: jobs.length, subagents: jobs.filter(j => j.kind === 'subagent').length,
     commands: jobs.filter(j => j.kind === 'command').map(({description, since}) => ({description, since})),
     lingering: jobs.filter(j => j.kind === 'subagent' && j.reported).map(({description, since, reportedAt}) => ({description, since, reportedAt}))};
 }

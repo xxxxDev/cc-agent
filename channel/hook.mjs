@@ -6,7 +6,8 @@ if(data.session_id!==config.sessionId)process.exit(0);
 // A turn that ends on an API error (a usage limit, an overload) fires StopFailure,
 // not Stop; without it the page waited on a reply that was never coming.
 const action=({PreCompact:'precompact',PostCompact:'postcompact',Stop:'result',StopFailure:'failure'})[data.hook_event_name];
-if(!action)process.exit(0);
+// A subagent's API error fires it too, with the main session's id: that turn goes on.
+if(!action||data.hook_event_name==='StopFailure'&&data.agent_id)process.exit(0);
 let boundary='';
 if(data.transcript_path){try{const st=fs.statSync(data.transcript_path);boundary=String(st.size);}catch{}}
 const eventKey=boundary||!['result','failure'].includes(action)?boundary+':'+(data.compact_summary||''):undefined;
