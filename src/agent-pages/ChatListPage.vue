@@ -20,7 +20,7 @@
   <div v-if="editMode" class="select-all-row" :class="{crowded:filtered.length}">
    <template v-if="filtered.length">
     <f7-button class="agent-select" :icon-f7="allChosen?'checkmark_circle_fill':'circle'" role="checkbox" :aria-checked="String(allChosen)" :aria-label="ct('全選')" @click="toggleAllChosen"/>
-    <span class="select-all-label" @click="toggleAllChosen">{{allChosen?ct('取消全選'):ct('全選')}}</span>
+    <span class="select-all-label" :data-short="shortAll" @click="toggleAllChosen">{{allChosen?ct('取消全選'):ct('全選')}}</span>
     <button type="button" class="presence-choose" :class="{active:chosenByPresence(true)}" data-presence="online" @click="chooseByPresence(true)"><span class="tag-dot online"></span>{{ct('在線')}}</button>
     <button type="button" class="presence-choose" :class="{active:chosenByPresence(false)}" data-presence="offline" @click="chooseByPresence(false)"><span class="tag-dot"></span>{{ct('未上線')}}</button>
    </template>
@@ -91,7 +91,7 @@
 
 </template>
 <script>
-import {inject,ref,computed,nextTick} from "vue";import {listIsColumn} from "../js/listDetail.js";import {groupsInAgents} from "../js/agentsSide.js";import {enterGroups} from "../js/groupsSlide.js";import {embedded} from "../js/embed.js";import GlassDropdown from "../components/GlassDropdown.vue";import {f7} from "framework7-vue";import TerminalPane from "../TerminalPane.vue";import MessageSearchResults from "../components/MessageSearchResults.vue";import {startGroupDrag} from "../js/groupDrag.js";import {fenceSourceDrag} from "../js/sourceFence.js";import {avatarShape,defaultAvatar} from "../js/avatarShape.js";import {labelled} from "../js/agent-i18n.js";export default {components:{TerminalPane,MessageSearchResults,GlassDropdown},mounted(){for(const name of ['pointerdown','touchstart','mousedown'])this.$el.addEventListener(name,fenceSourceDrag,{capture:true,passive:true});},beforeUnmount(){for(const name of ['pointerdown','touchstart','mousedown'])this.$el.removeEventListener(name,fenceSourceDrag,{capture:true});},directives:{focus:{mounted:el=>{el.focus();el.select?.();}}},setup(){const w=inject("workspace");
+import {inject,ref,computed,nextTick} from "vue";import {listIsColumn} from "../js/listDetail.js";import {groupsInAgents} from "../js/agentsSide.js";import {enterGroups} from "../js/groupsSlide.js";import {embedded} from "../js/embed.js";import GlassDropdown from "../components/GlassDropdown.vue";import {f7} from "framework7-vue";import TerminalPane from "../TerminalPane.vue";import MessageSearchResults from "../components/MessageSearchResults.vue";import {startGroupDrag} from "../js/groupDrag.js";import {fenceSourceDrag} from "../js/sourceFence.js";import {avatarShape,defaultAvatar} from "../js/avatarShape.js";import {labelled} from "../js/agent-i18n.js";import {lang} from "../js/i18n.js";export default {components:{TerminalPane,MessageSearchResults,GlassDropdown},mounted(){for(const name of ['pointerdown','touchstart','mousedown'])this.$el.addEventListener(name,fenceSourceDrag,{capture:true,passive:true});},beforeUnmount(){for(const name of ['pointerdown','touchstart','mousedown'])this.$el.removeEventListener(name,fenceSourceDrag,{capture:true});},directives:{focus:{mounted:el=>{el.focus();el.select?.();}}},setup(){const w=inject("workspace");
  // While an agent is answering, its light turns into a small spinner, on this list
  // only: the conversation has its typing bubble.
  // Work left running in the background (a subagent, a command) spins too, after
@@ -134,12 +134,16 @@ import {inject,ref,computed,nextTick} from "vue";import {listIsColumn} from "../
  // message, so the list says who waits on the owner.
  // Only an admin answers such menus (ConversationPage's TerminalPromptCard).
  const waitingChoice=c=>{const p=c.terminalPrompt;if(!p||w.user.value?.role!=='admin')return '';const what=(p.title||'').replace(/^[☐☒✔\s]+/,'').trim()||p.body?.split('\n')[0]?.trim()||p.options?.[0]?.label||'';return w.ct('終端機在等你選擇')+(what?'：'+what:'');};
- return {...w,groupsInAgents,embedded,openGroups,labelled,fromColumn,onPosition,waitingChoice,sourcesOpen,sourcesPoint,openSources,sourceIcon,sourceLabel,thinking,presenceLabel,startGroupDrag,avatarShape,defaultAvatar,openDeleted,isStopped,swipePause,swipeStart,swipeDelete,swiped,justSwiped};}};
+ // The words by Select all's circle on a phone's crowded row: 全選 for both states in Chinese, none in English, which has no room.
+ const shortAll=computed(()=>lang.value==='zh-TW'?w.ct('全選'):'');
+ return {...w,shortAll,groupsInAgents,embedded,openGroups,labelled,fromColumn,onPosition,waitingChoice,sourcesOpen,sourcesPoint,openSources,sourceIcon,sourceLabel,thinking,presenceLabel,startGroupDrag,avatarShape,defaultAvatar,openDeleted,isStopped,swipePause,swipeStart,swipeDelete,swiped,justSwiped};}};
 </script>
 
 <style scoped>
 .agent-search-row {display:flex;align-items:center;gap:16px;padding:0 var(--f7-list-inset-side-margin,16px);margin:var(--f7-list-margin-vertical,32px) 0;}
 .agent-search {flex:1;}
+/* What it searches, cut with … where the round buttons leave it too little room. */
+.agent-search :deep(input) {text-overflow:ellipsis;}
 /* On a computer the row takes the list's own column, as the inset lists do in skin.css. */
 @media (min-width:1024px){.agent-search-row{max-width:min(828px,calc(100% - 32px));margin-left:auto;margin-right:auto;padding:0;}}
 .agent-groups {flex-shrink:0;width:44px;height:44px;border-radius:100px;display:flex;align-items:center;justify-content:center;background:var(--cc-glass-fill-subtle);box-shadow:var(--cc-shadow-ring-inset);color:inherit;}
@@ -163,6 +167,8 @@ import {inject,ref,computed,nextTick} from "vue";import {listIsColumn} from "../
    and centred on a desktop, 16px in from each side on a phone. Its last button ends
    where the rows' cards and drag handles end, 10px in from the column in Edit mode. */
 .select-all-row {display:flex;align-items:center;gap:6px;margin:0 max(var(--f7-list-inset-side-margin,16px),calc((100% - 828px) / 2)) -8px;padding:4px 10px 4px 26px;font-size:14px;color:var(--cc-color-text-secondary);container-type:inline-size;}
+/* On the smallest phones what does not fit takes a second line. */
+.select-all-row.crowded {flex-wrap:wrap;}
 .select-all-label {cursor:pointer;user-select:none;white-space:nowrap;}
 .presence-choose {display:inline-flex;width:auto;align-items:center;gap:5px;flex:0 0 auto;margin-left:4px;padding:4px 10px;border:1px solid transparent;border-radius:999px;background:rgba(120,120,128,.16);color:inherit;font:inherit;font-size:13px;white-space:nowrap;cursor:pointer;}
 .presence-choose.active {border-color:#34c759;background:rgba(52,199,89,.18);color:var(--f7-text-color, inherit);}
@@ -305,6 +311,17 @@ import {inject,ref,computed,nextTick} from "vue";import {listIsColumn} from "../
 @container (max-width:400px){
  .select-all-row.crowded {gap:3px;}
  .crowded .presence-choose {margin-left:0;padding:4px 7px;}
+ /* Its longer words would push the last button off the row: the circle says the same. */
+ .crowded .select-all-label {font-size:0;}
+ .crowded .select-all-label::after {content:attr(data-short);font-size:14px;}
+ .crowded .select-all-label[data-short=""] {display:none;}
+}
+@container (max-width:312px){
+ .crowded .select-all-label {display:none;}
+}
+/* A small phone: tighter names. */
+@container (max-width:296px){
+ .crowded .presence-choose {gap:4px;padding:4px 5px;font-size:12px;}
 }
 @container (max-width:240px){
  .agent-group-add :deep(.button),.mark-all-read :deep(.button),.pin-chosen :deep(.button) {width:32px;padding:0;justify-content:center;}
