@@ -297,6 +297,17 @@ app.get('/api/conversations/:id/attachments/:fileId/thumb',own,async(req,res,nex
  res.set('Cache-Control','private, no-store');res.set('X-Content-Type-Options','nosniff');
  res.sendFile(out,{headers:{'Content-Type':'image/jpeg'}});
 }catch(e){next(e);}});
+// A HEIC or HEIF as a JPEG every browser draws (fileThumbs.js), for a file a message
+// holds: this chat's, or one this agent posted to a group. None to give (not a Mac, unreadable) is a
+// 404, and the page shows the file itself where the browser can.
+app.get('/api/conversations/:id/attachments/:fileId/picture',own,async(req,res,next)=>{try{
+ const c=req.conversation,fileId=req.params.fileId,file=attachments.location(agents.stateRoot,c,fileId);
+ if(file.meta.posted!==true&&!c.messages.some(m=>(m.attachments||[]).some(a=>a.id===fileId&&a.removed!==true)))throw agents.error('Attachment not found',404);
+ const out=await fileThumbs.picture({dir:attachments.directory(agents.stateRoot,c),folder:attachments.thumbsDirectory(agents.stateRoot,c),id:fileId,name:file.meta.name,source:file.path});
+ if(!out)throw agents.error('No picture',404);
+ res.set('Cache-Control','private, no-store');res.set('X-Content-Type-Options','nosniff');
+ res.sendFile(out,{headers:{'Content-Type':'image/jpeg'}});
+}catch(e){next(e);}});
 // An .html attachment shown as the page it is, inside the preview's frame (one self-contained file). The page is
 // someone's or an agent's own HTML, so it is served as a document with no origin: the
 // sandbox header (no allow-same-origin) takes away this site's cookies, storage and

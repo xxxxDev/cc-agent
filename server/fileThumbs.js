@@ -20,12 +20,30 @@
 // of file contents in the home folders, /Volumes, /private, /Library, /dev, Homebrew's etc and
 // var or CC Agent's own data and install folders, except the one file. Without sandbox-exec a Mac makes no stills;
 // elsewhere ffmpeg runs without that sandbox.
+// A HEIC or HEIF is a grid of tiles, of which
+// ffmpeg gives the first alone, and no browser but Safari draws one. On a Mac its still, and the
+// whole picture as a JPEG for the chat and the preview (picture below), are made by the system's
+// sips in the same sandbox: it may write only in a temporary folder made for that one run, and
+// only a plain JPEG of its own is taken from there. Only a file that begins as a HEIF does, of at
+// most 60 million pixels. Anywhere else there is none, and the page shows the file itself where
+// the browser can.
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const {execFile} = require('node:child_process');
 const {randomUUID} = require('node:crypto');
 
 const KINDS = /\.(png|jpe?g|gif|webp|bmp|heic|heif|avif|tiff?|mp4|m4v|mov|webm)$/i;
+const HEIC = /\.(heic|heif)$/i;
+const SIPS = '/usr/bin/sips';
+// The one system service sips reaches: macOS's own decoder of HEVC, which runs sandboxed apart.
+const HEVC_DECODER = 'com.apple.coremedia.videodecoder';
+const HEIC_MAX_PIXELS = 60e6;
+const PICTURE_EDGE = 4096;
+const FULL_MAX_BYTES = 200 * 1024 * 1024;
+const PICTURE_MAX_BYTES = 32 * 1024 * 1024;
+// What a file may leave in its conversation's stills folder (attachments.dropStills).
+const STILL_FILES = id => [id, id + '.still', id + '.view'].flatMap(n => [n + '.jpg', n + '.none', n + '.timeout']);
 const VIDEO = /\.(mp4|m4v|mov|webm)$/i;
 const WIDTH = 176;
 const TIME_LIMIT_MS = 15000;
@@ -49,22 +67,46 @@ const sbString = p => {if (/["\\\u0000-\u001f\u007f]/.test(p)) throw new Error('
 // writable path would make the server hand out another file as the still).
 // Also CC Agent's own data and install folders, wherever they are (an install under /opt or /srv
 // would otherwise leave its sign-in secret and accounts readable), and the terminals under /dev.
-function sandboxProfile({programs, source, deny = []}) {
+// work: the one folder it may write in, with the HEVC decoder beside it (sips writes a file; ffmpeg has neither).
+function sandboxProfile({programs, source, deny = [], work = null}) {
   const extra = deny.filter(Boolean).map(p => `(subpath ${sbString(p)})`).join(' ');
   return ['(version 1)', '(allow default)', '(deny network*)', '(deny process-exec*)', `(allow process-exec ${programs.map(p => `(literal ${sbString(p)})`).join(' ')})`, '(deny process-fork)', '(deny signal)', '(allow signal (target self))', '(deny mach-lookup)',
     `(deny file-read-data (subpath "/Users") (subpath "/Volumes") (subpath "/private") (subpath "/Library") (subpath "/opt/homebrew/etc") (subpath "/opt/homebrew/var") (subpath "/usr/local/etc") (subpath "/usr/local/var") (subpath "/var/root") (subpath "/dev")${extra ? ' ' + extra : ''})`,
     '(allow file-read-data (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random"))',
-    `(allow file-read-data (literal ${sbString(source)}))`, '(deny file-write*)'].join('\n');
+    `(allow file-read-data (literal ${sbString(source)}))`, '(deny file-write*)', ...(work ? [`(allow file-read-data file-write* (subpath ${sbString(work)}))`, `(allow mach-lookup (xpc-service-name "${HEVC_DECODER}"))`] : [])].join('\n');
 }
 const JPEG = buf => Buffer.isBuffer(buf) && buf.length > 4 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff && buf[buf.length - 2] === 0xff && buf[buf.length - 1] === 0xd9;
 const STILL_MAX_BYTES = 1024 * 1024;
+// The file begins as a HEIF does, so sips, which reads many kinds, is never handed another one.
+function isHeif(source) {
+  let fd;
+  try {
+    fd = fs.openSync(source, 'r');
+    const b = Buffer.alloc(12);
+    return fs.readSync(fd, b, 0, 12, 0) === 12 && b.toString('latin1', 4, 8) === 'ftyp' && /^(heic|heix|heim|heis|hevc|hevx|mif1|msf1)$/.test(b.toString('latin1', 8, 12));
+  } catch {return false;} finally {if (fd !== undefined) try {fs.closeSync(fd);} catch {}}
+}
+// The JPEG sips left: a plain file of its own and of a size that can be one, never a link.
+// wholeFile false: only looked at (its first and last bytes), not read into memory.
+function takeJpeg(file, max, wholeFile = true) {
+  let fd;
+  try {
+    fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    const st = fs.fstatSync(fd);
+    if (!st.isFile() || st.nlink !== 1 || st.size > max || st.size < 5) return null;
+    let buf;
+    if (wholeFile) buf = fs.readFileSync(fd);
+    else {buf = Buffer.alloc(5); if (fs.readSync(fd, buf, 0, 3, 0) !== 3 || fs.readSync(fd, buf, 3, 2, st.size - 2) !== 2) return null;}
+    return JPEG(buf) ? buf : null;
+  } catch {return null;} finally {if (fd !== undefined) try {fs.closeSync(fd);} catch {}}
+}
 
 function findFfmpeg(candidates = ['/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/usr/bin/ffmpeg']) {
   for (const p of candidates) {try {fs.accessSync(p, fs.constants.X_OK); return p;} catch {}}
   return null;
 }
 
-function create({ffmpeg = findFfmpeg(), run = execFile, sandbox = process.platform === 'darwin', sandboxExec = SANDBOX_EXEC, now = Date.now, denyRead = []} = {}) {
+function create({ffmpeg = findFfmpeg(), sips = process.platform === 'darwin' && fs.existsSync(SIPS) ? SIPS : null, run = execFile, sandbox = process.platform === 'darwin', sandboxExec = SANDBOX_EXEC, now = Date.now, denyRead = []} = {}) {
   // The folders to keep from ffmpeg besides the fixed ones, as they really are on disk.
   const denied = () => denyRead.filter(Boolean).flatMap(p => {try {return [fs.realpathSync(p)];} catch {return [];}});
   // A Mac without its sandbox makes no stills rather than run ffmpeg unconfined.
@@ -105,7 +147,52 @@ function create({ffmpeg = findFfmpeg(), run = execFile, sandbox = process.platfo
       resolve({r: 'failed'});
     });
   });
-  async function make(source, out, video, name) {
+  // Nothing written, or a JPEG cut short, may be the decoder's doing, not the file's: tried again later, as one cut off.
+  const LATER = {r: 'timeout'};
+  const sipsOnce = (args, source, work) => new Promise(resolve => {
+    let file = sips, argv = args;
+    if (sandbox) {
+      if (sandboxMissing()) {sayOnce('no ' + sandboxExec + ', so no HEIC pictures'); return resolve({r: 'error'});}
+      try {file = sandboxExec; argv = ['-p', sandboxProfile({programs: [sips], source, deny: denied(), work}), sips, ...args];}
+      catch (e) {sayOnce('sandbox profile: ' + e.message); return resolve({r: 'error'});}
+    }
+    run(file, argv, {timeout: TIME_LIMIT_MS, killSignal: 'SIGKILL', maxBuffer: 64 * 1024, env: {PATH: '/usr/bin:/bin', TMPDIR: work}}, (err, stdout, stderr) => {
+      if (!err) return resolve({r: 'ok', out: String(stdout || '')});
+      if (err.killed === true && err.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return resolve({r: 'timeout'});
+      if (err.code === 'ENOENT' || err.code === 'EACCES' || (err.code === 65 && /^sandbox-exec:/.test(String(stderr || '')))) {sayOnce('sips: ' + String(stderr || err.message).trim().slice(0, 200)); return resolve({r: 'error'});}
+      resolve(LATER);
+    });
+  });
+  // A HEIC as a JPEG, resized as size says: {r, still} as ffmpegOnce gives.
+  async function heicOnce(source, size, max) {
+    if (!isHeif(source)) return {r: 'failed'};
+    let work = null;
+    try {
+      work = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cc-agent-heic-')));
+      const real = fs.realpathSync(source);
+      const dims = await sipsOnce(['-g', 'pixelWidth', '-g', 'pixelHeight', real], real, work);
+      if (dims.r !== 'ok') return dims;
+      const w = Number(/pixelWidth: (\d+)/.exec(dims.out)?.[1]), h = Number(/pixelHeight: (\d+)/.exec(dims.out)?.[1]);
+      if (!(w > 0 && h > 0 && w * h <= HEIC_MAX_PIXELS)) return {r: 'failed'};
+      const out = path.join(work, 'out.jpg');
+      // First as it is, then resized from that JPEG: resizing a HEIC it could not decode, sips wrote a
+      // white picture and said it was done; written as it is, it says it could not.
+      const jpeg = ['-s', 'format', 'jpeg', '-s', 'formatOptions'], resize = size(w, h), full = resize.length ? path.join(work, 'full.jpg') : out;
+      let made = await sipsOnce([...jpeg, resize.length ? '95' : '85', real, '--out', full], real, work);
+      if (made.r === 'ok' && resize.length) {
+        if (!takeJpeg(full, FULL_MAX_BYTES, false)) return LATER;
+        made = await sipsOnce([...jpeg, '85', ...resize, full, '--out', out], real, work);
+      }
+      if (made.r !== 'ok') return made;
+      const still = takeJpeg(out, max);
+      return still ? {r: 'ok', still} : LATER;
+    } catch (e) {sayOnce('HEIC: ' + e.message); return {r: 'error'};}
+    finally {if (work) try {fs.rmSync(work, {recursive: true, force: true});} catch {}}
+  }
+  // Never larger than it is: sips would enlarge a small one.
+  const stillSize = w => w > WIDTH ? ['--resampleWidth', String(WIDTH)] : [];
+  const pictureSize = (w, h) => Math.max(w, h) > PICTURE_EDGE ? ['-Z', String(PICTURE_EDGE)] : [];
+  async function make(source, out, video, name, whole = false) {
     const dir = path.dirname(out), tmp = path.join(dir, '.' + path.basename(out, '.jpg') + '.' + randomUUID() + '.jpg');
     const base = ['-nostdin', '-hide_banner', '-v', 'error', '-threads', '1', '-protocol_whitelist', 'file', '-format_whitelist', FORMATS, '-codec_whitelist', DECODERS, '-max_pixels', '40000000'];
     const forced = PICTURE_FORMAT[path.extname(String(name)).slice(1).toLowerCase()];
@@ -113,7 +200,9 @@ function create({ffmpeg = findFfmpeg(), run = execFile, sandbox = process.platfo
     try {
       // A video's still from a tenth of a second in (a fade from black would give a black one);
       // one shorter than that from its very start.
-      let got = await ffmpegOnce(video ? [...base, '-ss', '0.1', ...tail] : [...base, ...tail], source);
+      let got = whole ? await heicOnce(source, pictureSize, PICTURE_MAX_BYTES)
+        : sips && HEIC.test(String(name)) ? await heicOnce(source, stillSize, STILL_MAX_BYTES)
+        : await ffmpegOnce(video ? [...base, '-ss', '0.1', ...tail] : [...base, ...tail], source);
       if (got.r === 'failed' && video) got = await ffmpegOnce([...base, ...tail], source);
       if (got.r !== 'ok') return got.r;
       // Deleted for good while this ran: no still is left behind for it.
@@ -128,9 +217,10 @@ function create({ffmpeg = findFfmpeg(), run = execFile, sandbox = process.platfo
   // The still's path, or null when there is none to give.
   // dir: the conversation's attachments folder, which must still be there; folder: where its
   // stills go, outside that folder (attachments.thumbsDirectory).
-  async function still({dir, folder, id, name, source}) {
-    if (!ffmpeg || !folder || !KINDS.test(String(name || '')) || !/^[-a-f0-9]{36}$/.test(String(id))) return null;
-    const out = path.join(folder, id + '.jpg'), none = path.join(folder, id + '.none'), slow = path.join(folder, id + '.timeout');
+  async function still({dir, folder, id, name, source, whole = false}) {
+    const heic = !!sips && HEIC.test(String(name || '')), by = whole || heic ? sips : ffmpeg;
+    if (!by || !folder || !(whole ? HEIC : KINDS).test(String(name || '')) || !/^[-a-f0-9]{36}$/.test(String(id))) return null;
+    const base = path.join(folder, whole ? id + '.view' : heic ? id + '.still' : id), out = base + '.jpg', none = base + '.none', slow = base + '.timeout';
     // Only a plain file of its own is handed out; anything else there (a link left by an ffmpeg
     // from before the stills were written here) is removed and the still made again.
     try {const st = fs.lstatSync(out); if (st.isFile() && st.nlink === 1) return out; fs.rmSync(out, {force: true});} catch {}
@@ -143,7 +233,7 @@ function create({ffmpeg = findFfmpeg(), run = execFile, sandbox = process.platfo
       // The file's own folder must still be there; it is never made again here.
       if (!fs.existsSync(source) || !fs.existsSync(dir)) return null;
       try {fs.mkdirSync(folder, {recursive: true, mode: 0o700});} catch {return null;}
-      const r = await make(source, out, VIDEO.test(name), name);
+      const r = await make(source, out, VIDEO.test(name), name, whole);
       if (r === 'ok') {try {fs.rmSync(slow, {force: true});} catch {} return out;}
       if (r === 'failed' && fs.existsSync(source)) try {fs.writeFileSync(none, '', {mode: 0o600});} catch {}
       if (r === 'timeout' && fs.existsSync(source)) try {fs.writeFileSync(slow, JSON.stringify({n: (timedOut()?.n || 0) + 1, at: now()}), {mode: 0o600});} catch {}
@@ -153,7 +243,7 @@ function create({ffmpeg = findFfmpeg(), run = execFile, sandbox = process.platfo
     return job;
   }
   // A file deleted for good takes its still with it: attachments.removeSent.
-  return {still, available: () => !!ffmpeg && !sandboxMissing()};
+  return {still, picture: file => still({...file, whole: true}), available: () => !!ffmpeg && !sandboxMissing()};
 }
 
-module.exports = {create, findFfmpeg, sandboxProfile, KINDS, TIMEOUT_TRIES, TIMEOUT_RETRY_MS, STILL_MAX_BYTES};
+module.exports = {STILL_FILES, isHeif, create, findFfmpeg, sandboxProfile, KINDS, TIMEOUT_TRIES, TIMEOUT_RETRY_MS, STILL_MAX_BYTES};

@@ -19,6 +19,9 @@ function directory(root,c){return path.join(root,'users',c.owner,'attachments',c
 // a scoped agent is given the attachments folder only while it holds plain files, so a
 // thumbs folder inside it shut every attachment away from that agent.
 function thumbsDirectory(root,c){return path.join(root,'users',c.owner,'thumbs',c.id);}
+// What a file left there (fileThumbs.js) goes with it.
+const {STILL_FILES}=require('./fileThumbs');
+function dropStills(root,c,id){for(const n of STILL_FILES(id))fs.rmSync(path.join(thumbsDirectory(root,c),n),{force:true});}
 function read(root,c,id){if(typeof id!=='string'||!/^[-a-f0-9]{36}$/.test(id))throw fail('Attachment not found',404);try{return JSON.parse(fs.readFileSync(path.join(directory(root,c),id+'.json'),'utf8'));}catch{throw fail('Attachment not found',404);}}
 // opts.max: the admin's limit for the page's files (the unsent cap grows with it); opts.sentNow: a file that goes
 // with a message at once (an agent's answer, an outside chat's picture, a picture from the terminal), so the
@@ -153,12 +156,12 @@ function removeSent(root,c,id){
  if(m&&typeof m.file==='string'&&path.basename(m.file)===m.file&&m.file.startsWith(id))fs.rmSync(path.join(dir,m.file),{force:true});
  fs.rmSync(path.join(dir,id+'.json'),{force:true});
  // Its still on the file list (fileThumbs.js) goes with it.
- for(const n of [id+'.jpg',id+'.none',id+'.timeout'])fs.rmSync(path.join(thumbsDirectory(root,c),n),{force:true});
+ dropStills(root,c,id);
  return !!m;
 }
 // A file handed to the terminal (markTerminal) that no message holds may go too: its paste
 // may never have reached the terminal.
-function remove(root,c,id){if(c.messages.some(x=>x.attachments?.some(a=>a.id===id)))throw fail('Sent attachments cannot be removed',409);const m=read(root,c,id);if(m.posted===true)throw fail('Sent attachments cannot be removed',409);fs.rmSync(path.join(directory(root,c),m.file),{force:true});fs.rmSync(path.join(directory(root,c),id+'.json'));}
+function remove(root,c,id){if(c.messages.some(x=>x.attachments?.some(a=>a.id===id)))throw fail('Sent attachments cannot be removed',409);const m=read(root,c,id);if(m.posted===true)throw fail('Sent attachments cannot be removed',409);fs.rmSync(path.join(directory(root,c),m.file),{force:true});fs.rmSync(path.join(directory(root,c),id+'.json'));dropStills(root,c,id);}
 // A file whose path was typed at the agent's terminal (agentStore.attachTerminalFile):
 // handed over as a sent one is, so it no longer counts as
 // unsent (the cap above, the 24-hour sweep) and is kept, for TERMINAL_KEEP_DAYS while no

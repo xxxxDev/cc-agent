@@ -14,7 +14,7 @@ const name=computed(()=>props.file?.name||'');
 const picture=computed(()=>PICTURE.test(name.value)&&!/\.svg$/i.test(name.value));
 const src=computed(()=>{
  if(props.file?.removed)return '';
- if(!picture.value&&!/\.(mp4|m4v|mov|webm|heic|heif)$/i.test(name.value))return '';
+ if(!picture.value&&!/\.(mp4|m4v|mov|webm)$/i.test(name.value))return '';
  return tries.value===0?props.url+'/thumb':tries.value===1&&picture.value?props.url:'';
 });
 const icon=computed(()=>{const n=name.value;

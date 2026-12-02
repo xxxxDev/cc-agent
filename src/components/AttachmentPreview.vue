@@ -67,6 +67,7 @@ import {ref,reactive,computed,watch,nextTick,onBeforeUnmount,Teleport} from 'vue
 import {f7} from 'framework7-vue';
 import {ct} from '../js/agent-i18n.js';
 import {renderMarkdown} from '../js/markdown.js';
+import {isHeic} from '../js/pictureFiles.js';
 import {saveFile as keepFile,sharesFiles,fetchBlob} from '../js/saveFile.js';import {saveWithProgress,downloadText} from '../js/saveWithProgress.js';
 const props=defineProps({file:Object,conversationId:String});
 const imageUrl=ref(''),loading=ref(false),error=ref('');let controller;
@@ -280,7 +281,11 @@ watch([()=>props.file,()=>props.conversationId],async()=>{
   finally{if(controller===current)loading.value=false;}
   return;
  }
- try{let blob=props.file.local;if(!blob){blob=await fetchBlob(url.value,{signal:current.signal,size:props.file.size,onProgress:(got,total)=>{if(controller===current)loadProgress.value={got,total};}});}const own=await pngSize(blob);if(controller!==current)return;loadedBlob=blob;size.value=own;
+ try{let blob=props.file.local;
+  // A HEIC as the server's JPEG (server/fileThumbs.js), else itself; saving it saves the file itself.
+  let made=false;
+  if(!blob&&isHeic(props.file.name)){try{blob=await fetchBlob(url.value+'/picture',{signal:current.signal});made=true;}catch(e){if(current.signal.aborted)throw e;}}
+  if(!blob){blob=await fetchBlob(url.value,{signal:current.signal,size:props.file.size,onProgress:(got,total)=>{if(controller===current)loadProgress.value={got,total};}});}const own=await pngSize(blob);if(controller!==current)return;loadedBlob=made?null:blob;size.value=own;
  // An SVG served as plain bytes shows only when the blob says what it is; it is still drawn in an <img>, so scripts in it never run.
  imageUrl.value=URL.createObjectURL(/\.svg$/i.test(props.file.name)&&blob.type!=='image/svg+xml'?new Blob([blob],{type:'image/svg+xml'}):blob);}
  catch(e){if(controller===current&&!current.signal.aborted)error.value=ct('無法預覽此圖片');}
