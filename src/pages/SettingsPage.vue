@@ -46,7 +46,7 @@
       </f7-list-item>
       <!-- The Agents list kept in a column beside the conversation on a wide window;
            a computer only, kept on each device (listDetail.js). -->
-      <f7-list-item v-if="desktop" :title="ct('清單在左、聊天在右')" :footer="ct('視窗夠寬時（1280 px 以上），點 Agent 後清單縮到左邊，聊天室開在右邊，點另一個 Agent 直接切換。只影響這台裝置。')" class="list-detail-setting">
+      <f7-list-item v-if="desktop" :title="ct('清單在左、聊天在右')" :footer="ct('視窗夠寬時（1280 px 以上），點 Agent 或群組後清單縮到左邊，聊天室開在右邊，點另一個直接切換。只影響這台裝置。')" class="list-detail-setting">
         <template #media><f7-icon f7="square_split_2x1"/></template><template #after><label class="toggle"><input type="checkbox" :aria-label="ct('清單在左、聊天在右')" :checked="listDetailOn" @change="setListDetail($event.target.checked)"/><span class="toggle-icon"></span></label></template>
       </f7-list-item>
       <f7-list-item :title="ct('版本更新提示')" class="update-dialog"><template #media><f7-icon f7="arrow_down_circle"/></template><template #after><label class="toggle"><input type="checkbox" :aria-label="ct('版本更新提示')" :checked="updateDialog" @change="setUpdateDialog($event.target.checked)"/><span class="toggle-icon"></span></label></template></f7-list-item>
