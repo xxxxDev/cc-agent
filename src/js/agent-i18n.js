@@ -928,6 +928,7 @@ const english = {
   "排程：": "Schedule: ",
   "自動喚醒": "Woken automatically",
   "額度用完": "Usage limit reached",
+  "伺服器暫時出錯": "Server error",
   "Claude 需要重新登入": "Claude needs signing in again",
   "Claude 登入": "Claude sign-in",
   "已重新登入 Claude": "Signed in to Claude again",

@@ -235,7 +235,7 @@ function cardOf(m){
  if(m.role==='user'&&m.loginNotice)return {icon:'checkmark_circle',name:ct('已通知 Agent')};
  // The wrap-up check CC Agent sends after a finished task.
  if(m.role==='user'&&m.wrapUp)return {icon:'checkmark_seal',name:ct('收尾檢查')};
- if(m.role==='system'&&m.notice==='limit')return {icon:'hourglass',name:ct('額度用完'),warn:true};
+ if(m.role==='system'&&m.notice==='limit')return m.apiError?{icon:'exclamationmark_triangle',name:ct('伺服器暫時出錯'),warn:true}:{icon:'hourglass',name:ct('額度用完'),warn:true};
  // A scope report filed for this agent: what it tried and what became of it; one the
  // agent solved within its scope is drawn quietly.
  if(m.role==='system'&&m.notice==='blocked'){const quiet=!!m.reports?.length&&m.reports.every(x=>x.status==='resolved');return {icon:'hand_raised',name:ct('已擋下'),warn:!quiet,quiet};}

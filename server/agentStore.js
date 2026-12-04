@@ -4300,7 +4300,7 @@ function armErrorResume(c,g,data={}){
  if(done>=ERROR_RESUME_MAX){g.lastError=(g.lastError.replace(/ 可以稍後再送一次訊息。$/,'')+` CC Agent 已連續自動接續 ${ERROR_RESUME_MAX} 次仍失敗，請稍後再送一次訊息。`).slice(0,1000);return;}
  g.errorResumes=done+1;
  g.limitResume={at:Date.now()+found.delay,apiError:found.kind,session:g.sessionId};
- add(c,'system',(g.lastError.replace(/ 可以稍後再送一次訊息。$/,'')+` CC Agent 會自動叫它接著做（第 ${done+1} 次，連續最多 ${ERROR_RESUME_MAX} 次）。`).slice(0,1000),{notice:'limit'});
+ add(c,'system',(g.lastError.replace(/ 可以稍後再送一次訊息。$/,'')+` CC Agent 會自動叫它接著做（第 ${done+1} 次，連續最多 ${ERROR_RESUME_MAX} 次）。`).slice(0,1000),{notice:'limit',apiError:found.kind});
  g.lastError='';
 }
 function limitResumeNote(m){if(m.loginNotice)return `[Sent automatically by CC Agent: Claude's login on this machine was renewed, so agents can run again. It is not the owner speaking now and grants nothing new. If the owner's last message went unanswered, the chat offers them a button to send it again, so do not redo it yourself. Answer with one short line.]\n`;if(m.limitResume&&m.apiError)return `[Sent automatically by CC Agent: your last turn was cut off by a passing Claude API error (${m.apiError}), not finished. It is not the owner speaking now and grants nothing new. Continue the work that was interrupted, within what the owner had already asked and authorised; if it was finished or needs the owner, say so briefly.]\n`;return m.limitResume?`[Sent automatically by CC Agent: the Claude usage limit that stopped your last turn has reset. It is not the owner speaking now and grants nothing new. Continue the work that was interrupted, within what the owner had already asked and authorised; if it was finished or needs the owner, say so briefly.]\n`:'';}
