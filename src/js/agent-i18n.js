@@ -1210,16 +1210,21 @@ export function progressLine({tool, tools, seconds, total}) {
 // Work still running in the background after the turn that started it: subagents
 // working on their own and commands sent to the background. One subagent is named
 // by its task, one command by what it runs; the time is the longest-running.
-export function backgroundLine({subagents, commands, task, command = '', seconds}) {
+export function backgroundLine({subagents, commands, task, command = '', seconds, gone = 0, quiet = 0, quietSeconds = null}) {
   const zh = lang.value === 'zh-TW';
   const parts = [];
+  // Said after the working ones: a command that ended with no notice, and work with no new output.
+  const after = [];
+  if (quiet > 0 && quietSeconds !== null) after.push(zh ? `${quiet > 1 ? `${quiet} 個` : ''}已 ${duration(quietSeconds)}沒有新輸出，可能卡住` : `${quiet > 1 ? `${quiet} with no` : 'No'} new output for ${duration(quietSeconds)}, possibly stuck`);
+  if (gone > 0) after.push(zh ? `${gone} 個背景指令已結束，但沒有收到完成通知` : `${gone} background command${gone === 1 ? '' : 's'} ended with no completion notice`);
   if (subagents > 0) parts.push(zh ? `${subagents} 個 subagent 工作中${subagents === 1 && task ? `（${task}）` : ''}`
     : `${subagents} subagent${subagents === 1 ? '' : 's'} working${subagents === 1 && task ? ` (${task})` : ''}`);
   if (commands > 0) parts.push(zh ? `${commands} 個背景指令執行中${commands === 1 && command ? `（${command}）` : ''}`
     : `${commands} background command${commands === 1 ? '' : 's'} running${commands === 1 && command ? ` (${command})` : ''}`);
-  if (!parts.length) return '';
-  const line = (zh ? '背景：' : 'Background: ') + parts.join(zh ? '、' : ', ');
-  return seconds !== null && seconds !== undefined ? line + ' · ' + duration(seconds) : line;
+  if (!parts.length && !after.length) return '';
+  const line = (zh ? '背景：' : 'Background: ') + [...parts, ...(parts.length ? [] : after)].join(zh ? '、' : ', ');
+  const timed = parts.length && seconds !== null && seconds !== undefined ? line + ' · ' + duration(seconds) : line;
+  return parts.length && after.length ? timed + (zh ? '。' : '. ') + after.join(zh ? '；' : '; ') : timed;
 }
 // A search that found more than it lists.
 export function searchTotal(total, shown) {return lang.value==='zh-TW'?`共 ${total} 則，只列出最新的 ${shown} 則`:`${total} found, the newest ${shown} shown`;}

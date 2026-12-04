@@ -12,6 +12,7 @@ const path = require('node:path');
 const os = require('node:os');
 
 const terminalTurns = require('./terminalTurns');
+const backgroundHealth = require('./backgroundHealth');
 const PROJECTS = path.join(os.homedir(), '.claude', 'projects');
 
 // US$ per million tokens, as [input, output, cache read if not a tenth of input].
@@ -148,6 +149,7 @@ const STOP_TOOLS = new Set(['TaskStop', 'KillShell']);
 // A background job whose end never showed up (Claude Code stopped some other way)
 // is not shown as working forever.
 const BACKGROUND_MAX_MS = 12 * 60 * 60 * 1000;
+const OUTPUT_FILE = /Output is being written to: (\/[^\s]+?\.output)\b/;
 
 // Work left running in the background outlives the turn that started it: a
 // subagent launched to run on its own, or a command sent to the background. Each
@@ -158,19 +160,23 @@ function trackBackground(state, record) {
   if (started && typeof started === 'object') {
     if (started.isAsync && typeof started.agentId === 'string') {
       state.subagents.set(started.agentId, String(started.description || ''));
-      state.background.set(started.agentId, {kind: 'subagent', description: String(started.description || ''), since: record.timestamp || null});
+      state.background.set(started.agentId, {id: started.agentId, kind: 'subagent', description: String(started.description || ''), since: record.timestamp || null});
     } else if (started.success === true && typeof started.resumedAgentId === 'string') {
       // A finished subagent called back with SendMessage runs in the background
       // again, under the task it was launched with (otherwise an agent
       // waiting on one shows no bubble).
       const id = started.resumedAgentId;
-      state.background.set(id, {kind: 'subagent', description: state.subagents.get(id) || '', since: record.timestamp || null});
+      state.background.set(id, {id, kind: 'subagent', description: state.subagents.get(id) || '', since: record.timestamp || null});
     } else if (typeof started.backgroundTaskId === 'string') {
       // Named by what the agent said it runs, so the owner sees which one is left
       // running: agents forget to stop them.
-      const use = Array.isArray(record.message?.content) ? record.message.content.find(b => b?.type === 'tool_result')?.tool_use_id : null;
-      const description = state.running.get(use)?.command || '';
-      state.background.set(started.backgroundTaskId, {kind: 'command', description, since: record.timestamp || null});
+      const result = Array.isArray(record.message?.content) ? record.message.content.find(b => b?.type === 'tool_result') : null;
+      const description = state.running.get(result?.tool_use_id)?.command || '';
+      // Where Claude Code says it writes the command's output, for whether it still runs
+      // (backgroundHealth.js).
+      const said = typeof result?.content === 'string' ? result.content : Array.isArray(result?.content) ? result.content.map(b => b?.text || '').join('') : '';
+      const output = OUTPUT_FILE.exec(said)?.[1];
+      state.background.set(started.backgroundTaskId, {id: started.backgroundTaskId, kind: 'command', description, since: record.timestamp || null, ...(output ? {output} : {})});
     }
   }
   if (record.type === 'assistant' && Array.isArray(record.message?.content)) {
@@ -726,7 +732,8 @@ function progress(stateRoot, conversation) {
   const state = current.state;
   const running = [...state.running.values()].at(-1) || null;
   const now = Date.now();
-  const background = liveBackground(state, now);
+  const file = locate(path.join(stateRoot, 'workspaces', conversation.id, 'g' + current.run.number), current.run.sessionId);
+  const background = backgroundHealth.annotate(liveBackground(state, now), file, now).map(({output, ...job}) => job);
   const turn = inTurn(state, now, current.run);
   const note = turn && state.note ? (state.note.length > NOTE_MAX ? state.note.slice(0, NOTE_MAX) + '…' : state.note) : null;
   return {tool: running?.name || null, detail: running?.detail || null, since: running?.at || null, tools: state.tools, at: state.lastAt, background, inTurn: turn,
@@ -754,7 +761,8 @@ function currentWork(stateRoot, conversation, now = false) {
   const state = !file ? null : now ? read(file) : readCurrent(file);
   if (state === LATER) return {...none, inTurn: true, catching: true};
   if (!state) return none;
-  const jobs = liveBackground(state);
+  // A command found gone (backgroundHealth.js) is no longer work in the background.
+  const jobs = backgroundHealth.annotate(liveBackground(state), file).filter(job => job.health !== 'gone');
   return {inTurn: inTurn(state, Date.now(), run), background: jobs.length, subagents: jobs.filter(j => j.kind === 'subagent').length,
     commands: jobs.filter(j => j.kind === 'command').map(({description, since}) => ({description, since})),
     lingering: jobs.filter(j => j.kind === 'subagent' && j.reported).map(({description, since, reportedAt}) => ({description, since, reportedAt}))};

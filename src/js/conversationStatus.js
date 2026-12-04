@@ -60,10 +60,15 @@ export function progressNote(d, {locked = false} = {}) {
 // answering, for as long as the agent is up.
 export function backgroundText(d, {locked = false} = {}) {
   if (!d || d.mode !== 'claude' || !d.connected || !['ready', 'busy'].includes(d.phase) || locked) return '';
-  const jobs = Array.isArray(d.progress?.background) ? d.progress.background : [];
+  const all = Array.isArray(d.progress?.background) ? d.progress.background : [];
+  // A command whose processes are gone with no notice is not working; one whose output has not
+  // moved for a while is said to be quiet, for the owner to decide (server/backgroundHealth.js).
+  const jobs = all.filter(j => j.health !== 'gone');
   const subagents = jobs.filter(j => j.kind === 'subagent');
   const starts = jobs.map(j => Date.parse(j.since || '')).filter(Number.isFinite);
   const commands = jobs.filter(j => j.kind !== 'subagent');
+  const quietFrom = jobs.filter(j => j.health === 'quiet').map(j => Date.parse(j.quietSince || '')).filter(Number.isFinite);
   return backgroundLine({subagents: subagents.length, commands: commands.length, task: subagents[0]?.description || '', command: commands[0]?.description || '',
-    seconds: starts.length ? secondsSince(new Date(Math.min(...starts)).toISOString()) : null});
+    seconds: starts.length ? secondsSince(new Date(Math.min(...starts)).toISOString()) : null,
+    gone: all.length - jobs.length, quiet: quietFrom.length, quietSeconds: quietFrom.length ? secondsSince(new Date(Math.max(...quietFrom)).toISOString()) : null});
 }
