@@ -2687,7 +2687,7 @@ function bridge(c,action,data={}) {
   const unanswered=pendingReplies(c);
   unanswered.forEach(m=>{m.delivery='unanswered';});settleRelayWaits(c);
   if(g.ready)g.phase=c.messages.some(m=>m.role==='user'&&m.delivery==='queued')?'busy':'ready';
-  g.lastError=failureText(data);
+  g.lastError=failureText(data,ownerLanguage(c.owner));
   armLimitResume(c,g,data);
   if(!g.limitResume)armErrorResume(c,g,data);
   // The login is gone: a card at the foot of the chat, and a push.
@@ -4184,12 +4184,27 @@ function loginResend(c,cardId){
  if(back.length)g.phase='busy';
  save(c);
 }
-function failureText(data={}){
- const kind=String(data.error||'').toLowerCase();
+// What the chat says about a turn that failed, in the owner's language like CC Agent's other
+// words; the error's own details come as Claude Code gave them.
+const FAILURE_TEXT={
+ limit:{'zh-TW':'已達 Claude 用量上限，這一輪沒有完成。',en:"Claude's usage limit was reached, so this turn did not finish."},
+ overload:{'zh-TW':'Claude 目前負載過高，這一輪沒有完成。',en:'Claude is overloaded right now, so this turn did not finish.'},
+ auth:{'zh-TW':'Claude 驗證失敗，這一輪沒有完成。',en:'Claude could not verify the login, so this turn did not finish.'},
+ other:{'zh-TW':'Claude 這一輪因錯誤中斷。',en:'This turn was cut off by an error.'},
+ tryLater:{'zh-TW':' 可以稍後再送一次訊息。',en:' You can send the message again later.'},
+ limitWake:{'zh-TW':when=>`額度恢復後，CC Agent 會在 ${when} 自動叫它繼續。`,en:when=>` Once the limit resets, CC Agent will ask it to continue at ${when}.`},
+ errorResume:{'zh-TW':(n,max)=>` CC Agent 會自動叫它接著做（第 ${n} 次，連續最多 ${max} 次）。`,en:(n,max)=>` CC Agent will ask it to carry on (try ${n}, at most ${max} in a row).`},
+ errorGaveUp:{'zh-TW':max=>` CC Agent 已連續自動接續 ${max} 次仍失敗，請稍後再送一次訊息。`,en:max=>` CC Agent continued it ${max} times in a row and it still failed; please send the message again later.`},
+};
+const textLang=lang=>lang==='en'?'en':'zh-TW';
+function failureText(data={},lang){
+ const kind=String(data.error||'').toLowerCase(),l=textLang(lang);
  const detail=typeof data.error_details==='string'?data.error_details.trim().slice(0,600):'';
- const label=/limit|quota|usage/.test(kind)?'已達 Claude 用量上限，這一輪沒有完成。':/overload/.test(kind)?'Claude 目前負載過高，這一輪沒有完成。':/auth/.test(kind)?'Claude 驗證失敗，這一輪沒有完成。':'Claude 這一輪因錯誤中斷。';
- return (label+(detail?' '+detail:'')+' 可以稍後再送一次訊息。').slice(0,1000);
+ const label=FAILURE_TEXT[/limit|quota|usage/.test(kind)?'limit':/overload/.test(kind)?'overload':/auth/.test(kind)?'auth':'other'][l];
+ return (label+(detail?' '+detail:'')+FAILURE_TEXT.tryLater[l]).slice(0,1000);
 }
+// The failure text without its "send it again later", in either language, for a card that says what comes next.
+const withoutTryLater=text=>Object.values(FAILURE_TEXT.tryLater).reduce((t,x)=>t.endsWith(x)?t.slice(0,-x.length):t,String(text||''));
 // Who has a conversation open on screen right now, so a reply they are watching
 // arrive does not also ring their phone. The page
 // says so on its poll while the conversation is actually showing; the poll stops
@@ -4270,7 +4285,7 @@ function armLimitResume(c,g,data={}){
  const when=(at.toDateString()===today.toDateString()?'':`${at.getMonth()+1}/${at.getDate()} `)+`${p2(at.getHours())}:${p2(at.getMinutes())}`;
  // Shown as a card in the conversation, like a schedule's, rather than the error block with its reconnect button: reconnecting
  // would cancel the wake.
- add(c,'system',(g.lastError.replace(/ 可以稍後再送一次訊息。$/,'')+`額度恢復後，CC Agent 會在 ${when} 自動叫它繼續。`).slice(0,1000),{notice:'limit'});
+ add(c,'system',(withoutTryLater(g.lastError)+FAILURE_TEXT.limitWake[textLang(ownerLanguage(c.owner))](when)).slice(0,1000),{notice:'limit'});
  g.lastError='';
 }
 // Continued after a passing API error too: only the errors on this list, which a
@@ -4297,10 +4312,11 @@ function armErrorResume(c,g,data={}){
  const found=retryableError(data);
  if(!found||c.mode!=='claude')return;
  const done=g.errorResumes||0;
- if(done>=ERROR_RESUME_MAX){g.lastError=(g.lastError.replace(/ 可以稍後再送一次訊息。$/,'')+` CC Agent 已連續自動接續 ${ERROR_RESUME_MAX} 次仍失敗，請稍後再送一次訊息。`).slice(0,1000);return;}
+ const l=textLang(ownerLanguage(c.owner));
+ if(done>=ERROR_RESUME_MAX){g.lastError=(withoutTryLater(g.lastError)+FAILURE_TEXT.errorGaveUp[l](ERROR_RESUME_MAX)).slice(0,1000);return;}
  g.errorResumes=done+1;
  g.limitResume={at:Date.now()+found.delay,apiError:found.kind,session:g.sessionId};
- add(c,'system',(g.lastError.replace(/ 可以稍後再送一次訊息。$/,'')+` CC Agent 會自動叫它接著做（第 ${done+1} 次，連續最多 ${ERROR_RESUME_MAX} 次）。`).slice(0,1000),{notice:'limit',apiError:found.kind});
+ add(c,'system',(withoutTryLater(g.lastError)+FAILURE_TEXT.errorResume[l](done+1,ERROR_RESUME_MAX)).slice(0,1000),{notice:'limit',apiError:found.kind});
  g.lastError='';
 }
 function limitResumeNote(m){if(m.loginNotice)return `[Sent automatically by CC Agent: Claude's login on this machine was renewed, so agents can run again. It is not the owner speaking now and grants nothing new. If the owner's last message went unanswered, the chat offers them a button to send it again, so do not redo it yourself. Answer with one short line.]\n`;if(m.limitResume&&m.apiError)return `[Sent automatically by CC Agent: your last turn was cut off by a passing Claude API error (${m.apiError}), not finished. It is not the owner speaking now and grants nothing new. Continue the work that was interrupted, within what the owner had already asked and authorised; if it was finished or needs the owner, say so briefly.]\n`;return m.limitResume?`[Sent automatically by CC Agent: the Claude usage limit that stopped your last turn has reset. It is not the owner speaking now and grants nothing new. Continue the work that was interrupted, within what the owner had already asked and authorised; if it was finished or needs the owner, say so briefly.]\n`:'';}
