@@ -4136,11 +4136,11 @@ function addLoginCard(c,{failed=false,retry=[]}={}){
  return card;
 }
 // The agent is told as well. One that is stopped or being handed over is left alone.
-const LOGIN_NOTICE_TEXT='Claude 已重新登入。';
+const LOGIN_NOTICE_TEXT={'zh-TW':'Claude 已重新登入。',en:'Claude is signed in again.'},LOGIN_NOTICE_FOOTNOTE={'zh-TW':'CC Agent 自動通知（已重新登入）',en:'CC Agent notice (signed in again)'};
 function closeLoginCards(c,open){
  for(const m of open){m.login='done';m.text='已重新登入 Claude。';delete m.notifyPending;}
  save(c);
- try{send(c,LOGIN_NOTICE_TEXT,'login-done-'+open.at(-1).id,[],{loginNotice:true,footnote:'CC Agent 自動通知（已重新登入）'});}catch{}
+ try{const l=textLang(ownerLanguage(c.owner));send(c,LOGIN_NOTICE_TEXT[l],'login-done-'+open.at(-1).id,[],{loginNotice:true,footnote:LOGIN_NOTICE_FOOTNOTE[l]});}catch{}
 }
 function loginDone(){
  for(const c of state.conversations){
