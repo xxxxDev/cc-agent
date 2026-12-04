@@ -12,6 +12,8 @@ let boundary='';
 if(data.transcript_path){try{const st=fs.statSync(data.transcript_path);boundary=String(st.size);}catch{}}
 const eventKey=boundary||!['result','failure'].includes(action)?boundary+':'+(data.compact_summary||''):undefined;
 const result=await bridge(config,action,{compact_summary:data.compact_summary,eventKey,trigger:data.trigger,error:data.error,error_details:data.error_details,
+ // Which API errors CC Agent continues after is told by Claude Code's words for it (agentStore retryableError).
+ ...(action==='failure'&&typeof data.last_assistant_message==='string'?{last_assistant_message:data.last_assistant_message.slice(0,2000)}:{}),
  checkFinal:action==='result',stopHookActive:data.stop_hook_active===true});
 // The server decides whether a final delivery is still owed; terminal or reasoning content is never read or reposted.
 if(action==='result'&&result.decision==='block')process.stdout.write(JSON.stringify({decision:'block',reason:result.reason})+'\n');
