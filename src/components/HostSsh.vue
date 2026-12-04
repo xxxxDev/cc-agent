@@ -78,7 +78,9 @@ async function drop(ev) {
    In a split each half already has its own frame (TerminalTabs.vue). */
 .host-ssh-tabs:not(.split) :deep(.terminal-bar) { border: 1px solid rgba(255, 255, 255, .1); border-bottom-color: rgba(255, 255, 255, .06); border-radius: 12px 12px 0 0; }
 .host-ssh-tabs:not(.split) :deep(.terminal-host) { border: 1px solid rgba(255, 255, 255, .1); border-top: 0; border-radius: 0 0 12px 12px; overflow: hidden; }
-.host-ssh-tabs :deep(.terminal-host) { padding: 6px 12px 12px 14px; background: var(--terminal-bg, #121212); box-sizing: border-box; }
+/* Content-box: xterm's fit reads the computed height, which with border-box takes in the padding
+   and border, one row more than fits: the last line cut at the card's foot. */
+.host-ssh-tabs :deep(.terminal-host) { padding: 6px 12px 12px 14px; background: var(--terminal-bg, #121212); box-sizing: content-box; }
 .host-ssh-tabs :deep(.terminal-keys) { background: transparent; }
 /* A phone: no frame at all, the terminal across the page as on an agent's terminal page. */
 @media (max-width: 767px) {
