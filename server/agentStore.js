@@ -974,7 +974,7 @@ function peerDeliver(p,it){
  if(peerLoopStop(c,p.pairId,it.fromAgent,p.name))return {ok:false,reason:'the two agents have written '+PEER_LOOP+' times: waiting for the owner',retry:true};
  const title=peerOne(it.fromTitle,60)||it.fromAgent;
  try{
-  send(c,text,it.id,[],{peer:{pairId:p.pairId,machine:p.name,agentId:it.fromAgent,title,kind:it.kind,itemId:it.id,...(replyTo?{replyTo:replyTo.id}:{})},footnote:'來自 '+p.name+' · '+title});
+  send(c,text,it.id,[],{peer:{pairId:p.pairId,machine:p.name,agentId:it.fromAgent,title,kind:it.kind,itemId:it.id,...(replyTo?{replyTo:replyTo.id}:{})},footnote:fromNote(c,p.name+' · '+title)});
  }catch(e){return {ok:false,reason:e.status===409?'the agent is not running now':String(e.message).slice(0,200),retry:e.status===409};}
  return {ok:true};
 }
@@ -4197,6 +4197,8 @@ const FAILURE_TEXT={
  errorGaveUp:{'zh-TW':max=>` CC Agent 已連續自動接續 ${max} 次仍失敗，請稍後再送一次訊息。`,en:max=>` CC Agent continued it ${max} times in a row and it still failed; please send the message again later.`},
 };
 const textLang=lang=>lang==='en'?'en':'zh-TW';
+// Where a message came from, under it, in the owner's language: a name as given, or a fixed one in both.
+const fromNote=(c,what)=>(textLang(ownerLanguage(c.owner))==='en'?'From ':'來自 ')+(typeof what==='string'?what:what[textLang(ownerLanguage(c.owner))]);
 function failureText(data={},lang){
  const kind=String(data.error||'').toLowerCase(),l=textLang(lang);
  const detail=typeof data.error_details==='string'?data.error_details.trim().slice(0,600):'';
