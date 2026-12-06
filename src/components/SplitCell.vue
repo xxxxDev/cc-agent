@@ -271,11 +271,15 @@ async function loadOlder(){
  if(olderBusy.value||!d?.hasOlder||!d.messages.length||!el)return;
  olderBusy.value=true;
  try{
-  const older=await api(`/conversations/${props.conversationId}?limit=${PAGE}&before=${encodeURIComponent(d.messages[0].id)}`);
-  if(disposed||detail.value!==d)return;
+  const first=d.messages[0].id;
+  const older=await api(`/conversations/${props.conversationId}?limit=${PAGE}&before=${encodeURIComponent(first)}`);
+  // The poll may have brought a newer answer meanwhile: the page still goes in above
+  // the same first bubble; it was dropped, and a busy agent's cell never paged back.
+  const now=detail.value;
+  if(disposed||now?.messages?.[0]?.id!==first)return;
   const height=el.scrollHeight,top=el.scrollTop;
-  const known=new Set(d.messages.map(m=>m.id));
-  detail.value={...d,messages:[...(older.messages||[]).filter(m=>!known.has(m.id)),...d.messages],hasOlder:older.hasOlder};
+  const known=new Set(now.messages.map(m=>m.id));
+  detail.value={...now,messages:[...(older.messages||[]).filter(m=>!known.has(m.id)),...now.messages],hasOlder:older.hasOlder};
   await nextTick();el.scrollTop=top+(el.scrollHeight-height);
  }catch{}finally{olderBusy.value=false;}
 }
@@ -288,9 +292,11 @@ async function jumpTo(messageId){
   for(let n=0;n<50&&detail.value?.hasOlder&&!detail.value.messages.some(m=>m.id===messageId);n++){
    const d=detail.value,first=d.messages[0]?.id;if(!first)break;
    const page=await api(`/conversations/${props.conversationId}?before=${encodeURIComponent(first)}&limit=${WINDOW_MAX}`);
-   if(disposed||detail.value!==d)return;
-   const known=new Set(d.messages.map(m=>m.id));
-   detail.value={...d,messages:[...(page.messages||[]).filter(m=>!known.has(m.id)),...d.messages],hasOlder:page.hasOlder};
+   // As in loadOlder: a poll's answer in between no longer ends the jump.
+   const now=detail.value;
+   if(disposed||now?.messages?.[0]?.id!==first)return;
+   const known=new Set(now.messages.map(m=>m.id));
+   detail.value={...now,messages:[...(page.messages||[]).filter(m=>!known.has(m.id)),...now.messages],hasOlder:page.hasOlder};
   }
   await nextTick();
   const box=scroller.value,el=box?.querySelector(`.message[data-message-id="${CSS.escape(messageId)}"]`);

@@ -359,7 +359,18 @@ async function openAutoCompactChoice(){
 const agentOperationTitle=computed(()=>agentOperation.operationTitle(activity(detail.value)));
 const agentOperationSteps=computed(()=>{secondClock.value;const d=detail.value;if(wakeDone.value&&!activity(d))return agentOperation.wakeDoneSteps(wakeDone.value);return d?agentOperation.operationSteps(d,activity(d),operations.value[selected.value]):[];});
 const agentOperationPercent=computed(()=>agentOperation.operationPercent(detail.value,activity(detail.value)));
-function updateAgent(d){conversations.value=conversations.value.map(c=>c.id===d.id?{...c,...d}:c);if(selected.value===d.id)detail.value=d;}
+// An agent's answer to an action (Esc, a picture, a saved profile, a start) carries only its
+// newest page: the older pages the reader opened, or a window a jump opened, stay as they
+// are, as with the poll (refresh), so the view does not spring back to the bottom.
+function updateAgent(d){
+ conversations.value=conversations.value.map(c=>c.id===d.id?{...c,...d}:c);
+ if(selected.value!==d.id)return;
+ const shown=detail.value;
+ if(shown?.id!==d.id||!shown.messages?.length){detail.value=d;return;}
+ if(shown.hasNewer||!Array.isArray(d.messages)){detail.value={...d,messages:shown.messages,hasOlder:shown.hasOlder,hasNewer:shown.hasNewer};return;}
+ const merged=mergeMessages(shown.messages,d.messages);
+ detail.value={...d,messages:merged,hasOlder:merged.length>d.messages.length?shown.hasOlder:d.hasOlder};
+}
 async function runAgentOperation(id,kind,body={}){
  if(operations.value[id])return;
  // From anywhere (the error card's 「重新連線」 too): unsaved profile changes are asked about first.
