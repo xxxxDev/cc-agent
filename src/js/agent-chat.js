@@ -598,7 +598,11 @@ function keepRows(local,fresh){const byId=new Map(fresh.map(c=>[c.id,c]));return
 // Avoid redrawing unchanged conversations on each poll.
 function reuseRows(prev,fresh){const byId=new Map(prev.map(c=>[c.id,c])),next=fresh.map(c=>{const old=byId.get(c.id);return old&&JSON.stringify(old)===JSON.stringify(c)?old:c;});return next.length===prev.length&&next.every((c,i)=>c===prev[i])?prev:next;}
 // The list's groups are fetched with it, so a group made on another device shows up here too.
-async function refresh(){if(!user.value)return;const owner=user.value.id;const [list,groups]=await Promise.all([api('/conversations'),api('/agent-list').catch(()=>null)]);if(user.value?.id!==owner)return;if(!orderBusy.value){if(groups)agentPreferences.absorbList(groups);const nextRows=reuseRows(conversations.value,editMode.value?keepRows(conversations.value,list.conversations):list.conversations);if(nextRows!==conversations.value)conversations.value=nextRows;listLoaded.value=true;}if(selected.value){const id=selected.value;const detached=!!detail.value?.hasNewer;const d=await api('/conversations/'+id+'?limit='+(detached?MESSAGE_PAGE:windowSize())+(conversationOnScreen()?'&viewing=1':''));if(user.value?.id===owner&&selected.value===id){
+// When each agent was opened here: a list the poll asked for before that still counts its
+// replies as unread, and its answer put the number back for a moment (up to the next poll).
+const readAt=new Map();
+function readSince(rows,asked){return rows.map(c=>c.unread&&readAt.get(c.id)>=asked?{...c,unread:0}:c);}
+async function refresh(){if(!user.value)return;const owner=user.value.id;const asked=Date.now();const [list,groups]=await Promise.all([api('/conversations'),api('/agent-list').catch(()=>null)]);if(user.value?.id!==owner)return;list.conversations=readSince(list.conversations||[],asked);if(!orderBusy.value){if(groups)agentPreferences.absorbList(groups);const nextRows=reuseRows(conversations.value,editMode.value?keepRows(conversations.value,list.conversations):list.conversations);if(nextRows!==conversations.value)conversations.value=nextRows;listLoaded.value=true;}if(selected.value){const id=selected.value;const detached=!!detail.value?.hasNewer;const d=await api('/conversations/'+id+'?limit='+(detached?MESSAGE_PAGE:windowSize())+(conversationOnScreen()?'&viewing=1':''));if(user.value?.id===owner&&selected.value===id){
  // A window opened by a jump stays as it is: the newest page does not join onto it.
  // Read again after the answer: a jump that landed while this poll was on its way (a
  // slow network) opened a window the newest page must not replace; it sprang back
@@ -951,7 +955,7 @@ async function select(id,{direct=false}={}){
  // Its unread count goes the moment it is tapped, not once the page is on screen a
  // second or two later; the server marks it read with
  // the same request (viewing=1), so a list refresh in between does not bring it back.
- const row=conversations.value.find(c=>c.id===id);if(row?.unread)row.unread=0;
+ const row=conversations.value.find(c=>c.id===id);if(row?.unread)row.unread=0;readAt.set(id,Date.now());
  cancelHistoryPaging();
  setActiveTab('view-chat');terminalOpen.value=false;clearInspection();detail.value=null;selected.value=null;selecting.value=true;
  if(direct){
