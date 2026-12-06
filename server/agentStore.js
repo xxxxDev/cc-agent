@@ -1859,12 +1859,24 @@ function groupPush(x,c,text){
  return {mentionsOwner:true,...(x.notify!==false?{notifyPending:true,notifyText:(c.title+'：'+text).slice(0,500)}:{})};
 }
 const groupMessageView=m=>{const {notifyPending,notifyText,requestId,...rest}=m;return {...rest,...(m.attachments?.length?{attachments:m.attachments.map(f=>({...f,conversationId:m.attachmentsFrom}))}:{})};};
-function groupView(x,full=false,{limit}={}){
+// A jump to an old message (the room's search) or paging back asks from one message on:
+// the window then runs from a few before it to the newest, so it stays joined to what the
+// poll brings; at most GROUP_FROM_MAX bubbles, so a phone is not handed thousands. When that
+// cap, not the pad, sets the start, the room says there is nothing older to page to: asking
+// again would only bring the same window back.
+const GROUP_FROM_MAX=1000;
+function groupView(x,full=false,{limit,from,pad}={}){
  const members=groupMembers(x),last=x.messages.at(-1);
  const who=id=>state.conversations.find(c=>c.id===id)?.title||'';
  const preview=last?(last.role==='user'?'你：':last.agentId?who(last.agentId)+'：':'')+String(last.text||last.attachments?.map(f=>f.name).join(', ')||'').replace(/\s+/g,' ').slice(0,200):'';
  const base={id:x.id,name:x.name,lead:x.lead,notify:x.notify!==false,members:members.map(c=>memberView(c,x)),preview,updatedAt:x.updatedAt,messageTotal:x.messages.length};
  if(!full)return base;
+ const at=typeof from==='string'&&from?x.messages.findIndex(m=>m.id===from):-1;
+ if(at>=0){
+  const before=Math.min(MESSAGE_PAGE_MAX,Math.max(0,Number.isInteger(pad)?pad:10));
+  const capped=x.messages.length-GROUP_FROM_MAX,start=Math.max(0,at-before,capped);
+  return {...base,messages:x.messages.slice(start).map(groupMessageView),hasOlder:start>0&&!(start===capped&&at-before<capped),checklists:x.checklists||[]};
+ }
  const size=Math.min(MESSAGE_PAGE_MAX,Math.max(1,Number.isInteger(limit)?limit:MESSAGE_PAGE_MAX));
  return {...base,messages:x.messages.slice(-size).map(groupMessageView),hasOlder:x.messages.length>size,checklists:x.checklists||[]};
 }

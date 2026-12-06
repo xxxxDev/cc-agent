@@ -21,7 +21,7 @@
   </ChatComposer>
   <div ref="scroll" class="page-content messages-content" @scroll.passive="onScroll">
    <f7-block v-if="error" role="alert">{{error}}</f7-block>
-   <MessageList v-if="room" :messages="bubbles" :conversation-id="room.members[0]?.id" :has-older="false" :found-id="foundId" :typing="!!working" :typing-text="working"
+   <MessageList v-if="room" :messages="bubbles" :conversation-id="room.members[0]?.id" :has-older="!!room.hasOlder" :older-busy="olderBusy" @load-older="loadOlder" @jump-missing="id=>found({messageId:id})" :found-id="foundId" :typing="!!working" :typing-text="working"
     :empty-text="ct('@ 點名成員，或直接說話交給主負責。')" replyable @preview="previewFile=$event" @open-peer="openAgent" @reply="startReply"/>
    <f7-block v-else-if="!error" class="group-loading"><f7-preloader/></f7-block>
   </div>
@@ -94,7 +94,7 @@ const id=ref(props.f7route?.query?.id);
 const w=inject('workspace');
 const toGroups=()=>w.toGroups();
 const isAdmin=computed(()=>w.user.value?.role==='admin');
-const scroll=ref(null),draft=ref(''),error=ref(''),sending=ref(false),previewFile=ref(null),foundId=ref(null),searchText=ref('');
+const olderBusy=ref(false),scroll=ref(null),draft=ref(''),error=ref(''),sending=ref(false),previewFile=ref(null),foundId=ref(null),searchText=ref('');
 const panel=ref(null),settingsOpen=ref(false);
 // Replying to a message of the room, as in an agent's chat:
 // the button beside copy, a swipe or the long-press menu; the line over the box until sent.
@@ -143,7 +143,21 @@ const slashDraft=computed({get:()=>slashTarget.value?draft.value.slice(slashTarg
 const slash=useSlashMenu({draft:slashDraft,conversationId:computed(()=>slashTarget.value?.member.id||null),caret:()=>caretToEnd(page())});
 function keydown(e){if(slash.onKeydown(e,send))return;if(mention.onKeydown(e,()=>caretToEnd(page())))return;if(shouldSendOnEnter(e,f7.device)){e.preventDefault();send();}}
 let atBottom=true;
-function onScroll(){const el=scroll.value;if(el)atBottom=el.scrollHeight-el.scrollTop-el.clientHeight<48;}
+function onScroll(){const el=scroll.value;if(!el)return;atBottom=el.scrollHeight-el.scrollTop-el.clientHeight<48;if(el.scrollTop<300)loadOlder();}
+// Older messages above the reader, who stays on the same bubble: the room asks from its
+// first message with a page before it, and later answers keep them (groups.js place).
+async function loadOlder(){
+ const want=id.value,el=scroll.value,first=room.value?.messages?.[0]?.id;
+ if(olderBusy.value||!want||!el||!room.value?.hasOlder||!first)return;
+ olderBusy.value=true;
+ try{
+  const height=el.scrollHeight,top=el.scrollTop;
+  await loadRoom(want,{from:first,pad:50});
+  if(id.value!==want)return;
+  await nextTick();el.scrollTop=top+(el.scrollHeight-height);
+ }catch(e){if(id.value===want)error.value=e.message;}
+ finally{olderBusy.value=false;}
+}
 function toBottom(){nextTick(()=>{const el=scroll.value;if(el)el.scrollTop=el.scrollHeight;atBottom=true;});}
 // An answer for a room no longer shown (another took its place on this page meanwhile) is left
 // out, its error too: it would blank the room shown now.
@@ -173,8 +187,28 @@ function newChecklist(){f7.dialog.prompt('',ct('新清單名稱'),title=>{title=
 const searcher=q=>searchGroup(id.value,q);
 // A tag in a bubble opens that agent's own chat.
 const openAgent=agentId=>w.select(agentId);
-function found(hit){
+// A result older than the messages shown is brought in first, from a few before it to the
+// newest (it did nothing past the newest 200).
+async function found(hit){
  panel.value=w.wideScreen.value?panel.value:null;
+ const want=id.value;
+ if(want&&room.value&&!room.value.messages?.some(m=>m.id===hit.messageId)){
+  const following=atBottom;atBottom=false;
+  if(room.value.hasOlder){
+   try{await loadRoom(want,{from:hit.messageId,pad:10});}catch(e){if(id.value===want){error.value=e.message;atBottom=following;}return;}
+   if(id.value!==want)return;
+  }
+  // Not brought in: further back than a room loads (its newest 1000), also once it already
+  // sits at that limit, or not in this room at all. Said, rather than nothing happening; the
+  // reader stays where they were, still following new messages if they were.
+  if(!room.value?.messages?.some(m=>m.id===hit.messageId)){
+   atBottom=following;
+   const truncated=(room.value?.messageTotal||0)>(room.value?.messages?.length||0);
+   f7.toast.create({text:ct(truncated?'這則訊息太舊，群聊最多往回顯示 1000 則':'這個群聊裡找不到這則訊息'),closeTimeout:2600}).open();
+   return;
+  }
+ }
+ atBottom=false;
  foundId.value=hit.messageId;
  nextTick(()=>page()?.querySelector(`[data-message-id="${CSS.escape(hit.messageId)}"]`)?.scrollIntoView({block:'center'}));
  setTimeout(()=>{if(foundId.value===hit.messageId)foundId.value=null;},2600);

@@ -1,6 +1,8 @@
 import {lang} from './i18n.js';
 import {PRODUCT} from './productConfig.js';
 const english = {
+"這個群聊裡找不到這則訊息":"This message is not in this group chat",
+"這則訊息太舊，群聊最多往回顯示 1000 則":"This message is too old: a group chat shows at most its last 1000 messages",
 // The Terminal tab.
 "本機（{name}）":"Local ({name})",
 "Windows 不支援終端機頁":"The Terminal tab is not available on Windows",
