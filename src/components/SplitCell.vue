@@ -15,7 +15,7 @@
     <f7-block v-if="cellError||operationError" class="split-alert" role="alert">{{operationError||cellError}}</f7-block>
     <f7-block v-if="detail.lastError" class="split-last-error">{{detail.lastError}}<f7-button @click="reconnect">{{ct('重新連線')}}</f7-button></f7-block>
     <f7-block v-for="permission in detail.permissions||[]" :key="permission.request_id" class="split-permission"><p>{{permission.description}}</p><pre>{{permission.input_preview}}</pre><f7-button @click="action('permission',{request_id:permission.request_id,generation:permission.generation,behavior:'allow'})">{{ct('允許這一次')}}</f7-button><f7-button @click="action('permission',{request_id:permission.request_id,generation:permission.generation,behavior:'deny'})">{{ct('拒絕')}}</f7-button></f7-block>
-    <MessageList replyable :peer-targets="detail.peerLink?.targets||[]" :messages="detail.messages" :conversation-id="conversationId" :has-older="detail.hasOlder" :older-busy="olderBusy"
+    <MessageList @jump-missing="jumpTo" replyable :peer-targets="detail.peerLink?.targets||[]" :messages="detail.messages" :conversation-id="conversationId" :has-older="detail.hasOlder" :older-busy="olderBusy"
      :avatar="detail.avatar||defaultAvatar(detail)" :background-text="backgroundText" :typing="typing" :typing-text="typingText" :typing-note="typingNote"
      :interruptible="canInterrupt" :interrupting="interrupting" :inspectable="sidePanel==='inspector'" :inspect-id="inspectId" :found-id="foundId"
      :empty-text="ct('說明你的目標、背景，或想釐清的問題。')" @load-older="loadOlder" @preview="preview=$event" @interrupt="interrupt" @inspect="inspect"

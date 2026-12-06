@@ -32,7 +32,7 @@ import {openReportCard} from '../js/reportPopup.js';
 // cell; a group room passes its words to several agents and has none).
 const props=defineProps({messages:{type:Array,default:()=>[]},conversationId:String,replyable:Boolean,peerTargets:{type:Array,default:()=>[]},hasOlder:Boolean,olderBusy:Boolean,avatar:String,
  inspectable:Boolean,inspectId:String,foundId:String,backgroundText:String,typing:{type:Boolean,default:undefined},typingText:String,typingNote:String,emptyText:String,interruptible:{type:Boolean,default:undefined},interrupting:{type:Boolean,default:undefined}});
-const emit=defineEmits(['load-older','inspect','preview','interrupt','open-peer','open-group','reply']);
+const emit=defineEmits(['load-older','inspect','preview','interrupt','open-peer','open-group','reply','jump-missing']);
 // Isolate per-second typing/progress updates into a child component so the messages v-for does not re-render on each status tick.
 const TypingBubbles=defineComponent({
  name:'TypingBubbles',
@@ -155,11 +155,12 @@ const quotes=computed(()=>{
  return out;
 });
 // Jumps to a message of this list and marks it for a moment, as a search does; one not
-// loaded yet is left alone.
+// loaded yet is asked of the page, which brings it in as a search result is (a tap on a
+// quote of an old message did nothing).
 function jumpTo(id,event){
  const root=event?.currentTarget?.closest?.('.message-list')||document;
  const el=root.querySelector(`[data-message-id="${CSS.escape(id)}"]`);
- if(!el)return;
+ if(!el){emit('jump-missing',id);return;}
  el.scrollIntoView({block:'center',behavior:'smooth'});
  el.classList.remove('message-found');void el.offsetWidth;el.classList.add('message-found');setTimeout(()=>el.classList.remove('message-found'),2000);
 }
