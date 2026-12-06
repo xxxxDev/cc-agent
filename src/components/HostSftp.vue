@@ -321,9 +321,12 @@ const size = (n) => { if (!Number.isFinite(n)) return ''; if (n < 1024) return n
 const when = (m) => { if (!m) return ''; if (!/^\d{4}-/.test(m)) return m; const d = new Date(m); const pad = (x) => String(x).padStart(2, '0'); return `${d.getFullYear() === new Date().getFullYear() ? '' : d.getFullYear() + '/'}${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 
 function start() { state.local = blank(); state.remote = blank(); trail.local = freshTrail(); trail.remote = freshTrail(); load('local', '~'); if (!solo.value) load('remote', ''); refreshTransfers(); }
-watch(() => props.host.id, start);
+// The view closing, or turning to another machine, lets the server sign out of the machine it
+// showed when nothing else uses that connection (hostTerminal.js release).
+const release = (id) => { if (id && id !== 'local') api(`/hosts/${encodeURIComponent(id)}/release`, { method: 'POST' }).catch(() => {}); };
+watch(() => props.host.id, (id, was) => { release(was); start(); });
 onMounted(start);
-onUnmounted(() => { clearTimeout(poll); clearTimeout(pressTimer); });
+onUnmounted(() => { clearTimeout(poll); clearTimeout(pressTimer); release(props.host.id); });
 </script>
 
 <style scoped>

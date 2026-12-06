@@ -37,6 +37,8 @@ module.exports = function installHostRoutes(app, {hosts = require('./hostTermina
     note(req, 'host-terminal-close', {host: req.params.id, n}); res.json({ok: true});
   }));
 
+  // The SFTP view of a machine closed: signed out if no terminal or transfer still uses it.
+  app.post('/api/hosts/:id/release', wrap((req, res) => res.json({released: hosts.release(req.userId, req.params.id, {viewClosed: true})})));
   app.get('/api/hosts/:id/files', wrap(async (req, res) => res.json(await hosts.listFiles(req.userId, req.params.id, typeof req.query.path === 'string' ? req.query.path : ''))));
   app.post('/api/hosts/:id/files', wrap(async (req, res) => {
     const b = req.body || {};

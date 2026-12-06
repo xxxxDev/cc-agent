@@ -297,6 +297,7 @@ function create({stateRoot, run = execFileSync, spawnFn = spawn, pty = null, hom
   function closeTab(userId, id, n) {
     if (!alive(userId, id, n)) return false;
     try { tmux(['kill-session', '-t', '=' + nameOf(userId, id, n)]); } catch {}
+    release(userId, id);
     return true;
   }
   function closeAll(userId, id) { for (const s of tabs(userId, id)) closeTab(userId, id, s.n); }
@@ -340,6 +341,61 @@ function create({stateRoot, run = execFileSync, spawnFn = spawn, pty = null, hom
     });
   }
 
+  // ---- signed out once nothing uses it. With no terminal of the account left on the machine and
+  // nothing moving to or from it, the master connection is asked to stop, so the light turns grey
+  // at once instead of when ControlPersist runs out: at once when the last terminal or the SFTP view
+  // closes, otherwise when the lights are next read and SFTP has not been used for a minute (a page
+  // left without saying so). `-O stop` only stops new sessions joining: one still running (another
+  // account's terminal of the same machine, an sftp in flight) ends on its own, and the master with
+  // it. A machine that asks for a password asks again next time.
+  // The connection is one per machine for the whole service (ControlPath is the folder's %C), so
+  // "nothing uses it" is decided for the connection, not the account: no terminal of any account on
+  // a machine at the same address, no transfer of any account to one running, and its last SFTP use
+  // a minute ago or more. Machines are matched by address alone, which can only count more of them
+  // as the same connection: then it is kept, never cut.
+  const usedAt = new Map();
+  const IDLE_MS = 60000;
+  const connKey = (h) => String(h.host || destination(h)).toLowerCase();
+  const sameConn = (h) => { const k = connKey(h); return (x) => connKey(x) === k; };
+  const used = (userId, id) => { let h; try { h = find(userId, id); } catch { return; } usedAt.delete(connKey(h)); usedAt.set(connKey(h), {at: now(), by: userId}); if (usedAt.size > 500) usedAt.delete(usedAt.keys().next().value); };
+  // Every account's terminals, as the machines they are on (a session's name is h-<account>-<machine>-<n>).
+  function tabHosts(out) {
+    const found = [];
+    for (const line of out.split('\n')) {
+      const m = /^h-(.+)-(\d+)$/.exec(line.split('|')[0]);
+      if (!m) continue;
+      for (let i = m[1].indexOf('-'); i > 0; i = m[1].indexOf('-', i + 1)) {
+        const u = m[1].slice(0, i), id = m[1].slice(i + 1);
+        if (id === 'local' || !ID_RE.test(id)) continue;
+        try { found.push(find(u, id)); break; } catch {}
+      }
+    }
+    return found;
+  }
+  const connUnused = (h, out = sessions()) => {
+    const same = sameConn(h);
+    if (tabHosts(out).some(same)) return false;
+    // A running transfer whose machine is no longer found counts as using it.
+    return ![...transfers.values()].some((t) => { if (t.state !== 'running') return false; try { return same(find(t.userId, t.hostId)); } catch { return true; } });
+  };
+  function stopMaster(h) {
+    if (!controlOk || h.kind === 'local') return;
+    try { const child = spawnFn(SSH, ['-O', 'stop', ...common(), ...hostOptions(h), '--', destination(h)], {env: env(), cwd: home, stdio: 'ignore'}); child.once?.('error', () => {}); } catch {}
+  }
+  // The last terminal of a machine closed (the SFTP use clock still counts), or the account's SFTP
+  // view of it closed (its own use no longer counts, another account's within the minute does).
+  function release(userId, id, {viewClosed = false} = {}) {
+    if (id === 'local' || !ID_RE.test(String(id))) return false;
+    let h; try { h = find(userId, id); } catch { return false; }
+    if (!connUnused(h)) return false;
+    const last = usedAt.get(connKey(h));
+    if (last && now() - last.at < IDLE_MS && !(viewClosed && last.by === userId)) return false;
+    usedAt.delete(connKey(h));
+    statusRuns.clear();
+    stopMaster(h);
+    return true;
+  }
+
   // Every machine of an account at once, for the list's lights: a check per machine on each
   // page's 8-second refresh would be hundreds of processes with a long ~/.ssh/config. No
   // connection's socket in the folder answers every one grey without running anything (the usual
@@ -354,7 +410,8 @@ function create({stateRoot, run = execFileSync, spawnFn = spawn, pty = null, hom
       if (controlOk) { try { open = fs.readdirSync(ctl).length > 0; } catch { open = false; } }
       const states = new Array(all.length);
       let next = 0;
-      const work = async () => { while (next < all.length) { const i = next++; const h = all[i]; states[i] = h.kind === 'local' ? 'online' : open ? await reach(h, userId, out) : 'offline'; } };
+      const idle = (h) => connUnused(h, out) && now() - (usedAt.get(connKey(h))?.at || 0) >= IDLE_MS;
+      const work = async () => { while (next < all.length) { const i = next++; const h = all[i]; states[i] = h.kind === 'local' ? 'online' : open ? await reach(h, userId, out) : 'offline'; if (states[i] === 'online' && h.kind !== 'local' && idle(h)) { stopMaster(h); usedAt.delete(connKey(h)); statusRuns.clear(); states[i] = 'offline'; } } };
       await Promise.all(Array.from({length: Math.min(4, all.length)}, work));
       return Object.fromEntries(all.map((h, i) => [h.id, states[i]]));
     })();
@@ -431,7 +488,7 @@ function create({stateRoot, run = execFileSync, spawnFn = spawn, pty = null, hom
     const at = m ? m[1].trim() : p || '/';
     return {path: at, display: at, parent: at === '/' ? null : path.posix.dirname(at), entries: parseLs(out)};
   }
-  const listFiles = (userId, id, p) => id === 'local' ? localList(p) : remoteList(find(userId, id), p);
+  const listFiles = (userId, id, p) => { if (id === 'local') return localList(p); const h = find(userId, id); used(userId, id); return remoteList(h, p); };
 
   // Rename, delete, a new folder, permissions: here or there.
   async function fileOp(userId, id, b = {}) {
@@ -446,6 +503,7 @@ function create({stateRoot, run = execFileSync, spawnFn = spawn, pty = null, hom
       throw fail('不認得的動作');
     }
     const h = find(userId, id);
+    used(userId, id);
     const p = path.posix.normalize(cleanPath(b.path)).replace(/(.)\/$/, '$1');
     // The page sends only full paths; a relative one could name the home or root folder past the check below.
     if (!p.startsWith('/')) throw fail('路徑要從 / 開始');
@@ -470,6 +528,7 @@ function create({stateRoot, run = execFileSync, spawnFn = spawn, pty = null, hom
   async function startTransfer(userId, id, b = {}, inner = {}) {
     if (id === 'local') throw fail('這台電腦自己不用傳');
     const h = find(userId, id);
+    used(userId, id);
     const direction = b.direction === 'upload' ? 'upload' : b.direction === 'download' ? 'download' : null;
     if (!direction) throw fail('要上傳還是下載？');
     const items = Array.isArray(b.items) ? b.items : [b.from];
@@ -500,7 +559,7 @@ function create({stateRoot, run = execFileSync, spawnFn = spawn, pty = null, hom
     const args = ['-b', batch, '-o', 'BatchMode=yes', ...common(), ...hostOptions(h), '--', destination(h)];
     const ptyModule = pty || require('node-pty');
     let child, tail = '';
-    const finish = (state, error = '') => { if (t.state !== 'running') return; t.state = state; t.error = error; t.endedAt = new Date(now()).toISOString(); if (state === 'done') t.percent = 100; try { t.after?.(state); } catch {} try { fs.rmSync(batch, {force: true}); } catch {} try { require('./services/audit').audit({source: 'terminal-hosts', action: 'host-transfer-' + state, by: userId, host: id, direction, items: sources.slice(0, 50).map((x) => String(x).slice(0, 300)), to: String(toDir).slice(0, 300), ...(error ? {error: String(error).slice(0, 200)} : {})}); } catch {} };
+    const finish = (state, error = '') => { if (t.state !== 'running') return; used(userId, id); t.state = state; t.error = error; t.endedAt = new Date(now()).toISOString(); if (state === 'done') t.percent = 100; try { t.after?.(state); } catch {} try { fs.rmSync(batch, {force: true}); } catch {} try { require('./services/audit').audit({source: 'terminal-hosts', action: 'host-transfer-' + state, by: userId, host: id, direction, items: sources.slice(0, 50).map((x) => String(x).slice(0, 300)), to: String(toDir).slice(0, 300), ...(error ? {error: String(error).slice(0, 200)} : {})}); } catch {} };
     try { child = ptyModule.spawn(SFTP, args, {name: 'xterm', cols: 160, rows: 10, cwd: home, env: env()}); }
     catch (e) { finish('failed', e.message); return publicTransfer(t); }
     t.kill = () => { try { child.kill(); } catch {} finish('cancelled'); };
@@ -571,7 +630,7 @@ function create({stateRoot, run = execFileSync, spawnFn = spawn, pty = null, hom
     return publicTransfer(t);
   }
 
-  return {socket, receive, fetchFile, fetched, localFile, sessions, layout, setLayout, hidden, restoreHidden, list, find, add, update, remove, tabs, alive, openTab, closeTab, closeAll, closeUser, accountOff, closeLocal, nameOf, reach, statusAll, listFiles, fileOp, listTransfers, startTransfer, cancelTransfer, sshArgs};
+  return {socket, receive, fetchFile, fetched, localFile, sessions, layout, setLayout, hidden, restoreHidden, list, find, add, update, remove, tabs, alive, openTab, closeTab, closeAll, closeUser, accountOff, closeLocal, nameOf, reach, statusAll, release, listFiles, fileOp, listTransfers, startTransfer, cancelTransfer, sshArgs};
 }
 
 let instance = null;
