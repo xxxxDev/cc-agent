@@ -589,7 +589,10 @@ function reuseRows(prev,fresh){const byId=new Map(prev.map(c=>[c.id,c])),next=fr
 // The list's groups are fetched with it, so a group made on another device shows up here too.
 async function refresh(){if(!user.value)return;const owner=user.value.id;const [list,groups]=await Promise.all([api('/conversations'),api('/agent-list').catch(()=>null)]);if(user.value?.id!==owner)return;if(!orderBusy.value){if(groups)agentPreferences.absorbList(groups);const nextRows=reuseRows(conversations.value,editMode.value?keepRows(conversations.value,list.conversations):list.conversations);if(nextRows!==conversations.value)conversations.value=nextRows;listLoaded.value=true;}if(selected.value){const id=selected.value;const detached=!!detail.value?.hasNewer;const d=await api('/conversations/'+id+'?limit='+(detached?MESSAGE_PAGE:windowSize())+(conversationOnScreen()?'&viewing=1':''));if(user.value?.id===owner&&selected.value===id){
  // A window opened by a jump stays as it is: the newest page does not join onto it.
- if(detached&&detail.value?.hasNewer){const next={...d,messages:detail.value.messages,hasOlder:detail.value.hasOlder,hasNewer:true};if(JSON.stringify(next)!==JSON.stringify(detail.value))detail.value=next;return;}
+ // Read again after the answer: a jump that landed while this poll was on its way (a
+ // slow network) opened a window the newest page must not replace; it sprang back
+ // near the bottom a second after the jump.
+ if(detail.value?.hasNewer){const next={...d,messages:detail.value.messages,hasOlder:detail.value.hasOlder,hasNewer:true};if(JSON.stringify(next)!==JSON.stringify(detail.value))detail.value=next;return;}
  const merged=mergeMessages(detail.value?.messages,d.messages||[]);
  const changed=merged.at(-1)?.id!==detail.value?.messages?.at(-1)?.id||merged.length!==detail.value?.messages?.length;
  const next={...d,messages:merged,hasOlder:merged.length>(d.messages||[]).length?(detail.value?.hasOlder??d.hasOlder):d.hasOlder};
