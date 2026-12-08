@@ -42,6 +42,11 @@ const VERIFY_TIMEOUT_MS = 8000, VERIFY_RETRY_FOR_MS = 90 * 1000;
 // go on ends them: nothing puts the account back.
 const signedOut = (e) => e?.status === 401 || e?.status === 403;
 let checking = null, wake = null;
+// Bumped by every sign-in and sign-out on this page. A request sent before one of them answers
+// for the session it was sent with: its 200 or 401 is dropped and the check asks again, instead
+// of putting the earlier account back on screen or signing the new one out. Judged per
+// request, so a check running across a sign-in still ends on the new answer.
+let turn = 0;
 const nap = (ms) => new Promise((resolve) => {
   const done = () => { clearTimeout(timer); if (wake === done) wake = null; resolve(); };
   const timer = setTimeout(done, ms);
@@ -63,8 +68,13 @@ async function check() {
     let data;
     const until = Date.now() + VERIFY_RETRY_FOR_MS;
     for (let wait = 1000; ; wait = Math.min(wait * 2, 8000)) {
-      try { data = await api('/auth/verify', { signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS) }); break; }
-      catch (e) {
+      const sent = turn;
+      try {
+        data = await api('/auth/verify', { signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS) });
+        if (sent !== turn) continue;
+        break;
+      } catch (e) {
+        if (sent !== turn) continue;
         if (signedOut(e)) throw e;
         // Shown, or signed in meanwhile from another tab: kept, with the note.
         if (shown || currentUser.value) {
@@ -104,33 +114,38 @@ export async function login(username, password) {
   // Two-step sign-in is on for the account: no session yet, a ticket to hand back
   // with the code (loginCode below).
   if (data.step === 'code') return { step: 'code', ticket: data.ticket };
+  turn++;
   applyUser(data.user);
   return data.user;
 }
 export async function loginCode(ticket, code) {
   const data = await api('/auth/login/code', { method: 'POST', body: JSON.stringify({ ticket, code }) });
+  turn++;
   applyUser(data.user);
   return data.user;
 }
 
 // Signed in by a phone approving this page's QR request (src/js/qrLogin.js).
-export function signedInByQr(user) { authError.value = null;applyUser(user); }
+export function signedInByQr(user) { authError.value = null; turn++; applyUser(user); }
 
 export async function logout() {
   try {
     await api('/auth/logout', { method: 'POST' });
   } finally {
+    turn++;
     currentUser.value = null;
     remember(null);
   }
 }
 
 export async function updateCurrentUser(patch) {
+  const sent = turn;
   const data = await api('/auth/me', {
     method: 'PUT',
     body: JSON.stringify(patch),
   });
-  applyUser(data.user);
+  // Signed out or in as someone else meanwhile: the answer is the earlier account's.
+  if (sent === turn) applyUser(data.user);
   return data.user;
 }
 
