@@ -12,33 +12,39 @@
 // worker checks pick the new version up afterwards.
 export const UPDATE_TIMEOUT_MS = 4000;
 export const CACHE_TIMEOUT_MS = 2000;
+// A new worker found has to fetch every changed file before it takes over; on a slow link
+// that is well past 4 s, and reloading earlier lands on the old worker, which opens its own
+// copy of the old version (reproduced with the
+// assets served slowly: every update ended in "update did not take effect"). So once one is installing it is
+// given this long, with the applying phase on screen.
+export const INSTALL_TIMEOUT_MS = 30000;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export async function forceAppUpdate({ onPhase = () => {} } = {}) {
   onPhase('checking');
+  // A newer worker still not in charge when the reload comes: the old one would open the
+  // old version from its copy, so that copy is dropped too and the page comes from the server.
+  let stillOld = false;
   try {
     // Keep the registration (and therefore the PushSubscription) intact while
     // asking the browser for the newest worker, then wait for its takeover
     // (controllerchange) so one tap really lands on the new version. The hard
-    // deadline wraps the WHOLE phase including the sw.js fetch: that fetch has
-    // no timeout of its own.
+    // deadline wraps the sw.js fetch, which has no timeout of its own.
     if ('serviceWorker' in navigator) {
-      await Promise.race([
-        (async () => {
-          const registration = await navigator.serviceWorker.getRegistration();
-          if (!registration) return;
-          const swapped = new Promise((resolve) => {
-            navigator.serviceWorker.addEventListener('controllerchange', () => resolve(), { once: true });
-          });
-          await registration.update();
-          if (registration.installing || registration.waiting) {
-            onPhase('applying');
-            await swapped;
-          }
-        })().catch(() => {}),
-        sleep(UPDATE_TIMEOUT_MS),
-      ]);
+      const registration = await Promise.race([navigator.serviceWorker.getRegistration().catch(() => null), sleep(UPDATE_TIMEOUT_MS)]);
+      if (registration) {
+        let swappedNow = false;
+        const swapped = new Promise((resolve) => {
+          navigator.serviceWorker.addEventListener('controllerchange', () => { swappedNow = true; resolve(); }, { once: true });
+        });
+        await Promise.race([registration.update().catch(() => {}), sleep(UPDATE_TIMEOUT_MS)]);
+        if (registration.installing || registration.waiting) {
+          onPhase('applying');
+          await Promise.race([swapped, sleep(INSTALL_TIMEOUT_MS)]);
+          stillOld = !swappedNow && !!(registration.installing || registration.waiting);
+        }
+      }
     }
     onPhase('reloading');
     // The worker's own copy of the app (workbox-precache-*) stays: it is what opens the
@@ -50,7 +56,7 @@ export async function forceAppUpdate({ onPhase = () => {} } = {}) {
     if (window.caches && caches.keys) {
       await Promise.race([
         (async () => {
-          const keys = (await caches.keys()).filter((k) => !k.startsWith('workbox-precache'));
+          const keys = (await caches.keys()).filter((k) => stillOld || !k.startsWith('workbox-precache'));
           await Promise.all(keys.map((k) => caches.delete(k)));
         })(),
         sleep(CACHE_TIMEOUT_MS),
