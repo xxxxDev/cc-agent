@@ -42,5 +42,8 @@ bindTabbarViewport();
 
 import {showScrollbarsWhileScrolling} from './js/scrollbars.js';
 showScrollbarsWhileScrolling();
+
+import {bindTrackpadSwipe} from './js/trackpadSwipe.js';
+bindTrackpadSwipe();
 startViewportRecovery();
 startTouchHighlightRelease();
