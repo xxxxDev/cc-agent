@@ -11,7 +11,9 @@
    <a v-if="groupsInAgents&&!embedded" class="link agent-groups" href="#" role="button" :aria-label="ct('群聊')" :title="ct('群聊')" @click.prevent="openGroups"><i class="icon f7-icons">person_3_fill</i></a>
   </div>
   <GlassDropdown :open="sourcesOpen" :point="sourcesPoint" :items="listSources" :selected="listSource" @close="sourcesOpen=false" @select="chooseSource"/>
-  <f7-block v-if="error" role="alert">{{error}}</f7-block>
+  <!-- With the server out of reach the note above the page says so (App.vue); the list keeps
+       its rows and shows neither the network error nor the empty-list line. -->
+  <f7-block v-if="error&&!connectionTrouble" role="alert">{{error}}</f7-block>
   <!-- New group sits at the right of Select all, in reach as Edit opens; a member, who has no Select all, sees it alone. -->
   <!-- Mark all read closes the row at its right end, for every account: each has its own unread counts.
        Pin sits at its left and pins the chosen agents, or unpins them when every one is pinned
@@ -84,14 +86,14 @@
    </f7-list-item>
    </template>
   </f7-list>
-  <f7-block v-if="!filtered.length">{{search?ct('沒有符合的 Agent'):user?.role==='admin'?ct('從一個新的想法開始。'):ct('還沒有 Agent。Agent 由管理員建立，請聯絡 CC Agent 管理員。')}}</f7-block>
+  <f7-block v-if="!filtered.length&&!connectionTrouble">{{search?ct('沒有符合的 Agent'):user?.role==='admin'?ct('從一個新的想法開始。'):ct('還沒有 Agent。Agent 由管理員建立，請聯絡 CC Agent 管理員。')}}</f7-block>
   <!-- The same words in every agent's chat, below the agents they name; a tap opens that conversation at the message. -->
   <MessageSearchResults v-if="!editMode" :query="search" show-title heading @pick="h=>showMessage(h.conversationId,h.messageId)"/>
  </f7-page>
 
 </template>
 <script>
-import {inject,ref,computed,nextTick} from "vue";import {listIsColumn} from "../js/listDetail.js";import {groupsInAgents} from "../js/agentsSide.js";import {enterGroups} from "../js/groupsSlide.js";import {embedded} from "../js/embed.js";import GlassDropdown from "../components/GlassDropdown.vue";import {f7} from "framework7-vue";import TerminalPane from "../TerminalPane.vue";import MessageSearchResults from "../components/MessageSearchResults.vue";import {startGroupDrag} from "../js/groupDrag.js";import {fenceSourceDrag} from "../js/sourceFence.js";import {avatarShape,defaultAvatar} from "../js/avatarShape.js";import {labelled} from "../js/agent-i18n.js";import {lang} from "../js/i18n.js";export default {components:{TerminalPane,MessageSearchResults,GlassDropdown},mounted(){for(const name of ['pointerdown','touchstart','mousedown'])this.$el.addEventListener(name,fenceSourceDrag,{capture:true,passive:true});},beforeUnmount(){for(const name of ['pointerdown','touchstart','mousedown'])this.$el.removeEventListener(name,fenceSourceDrag,{capture:true});},directives:{focus:{mounted:el=>{el.focus();el.select?.();}}},setup(){const w=inject("workspace");
+import {inject,ref,computed,nextTick} from "vue";import {connectionTrouble} from "../js/auth.js";import {listIsColumn} from "../js/listDetail.js";import {groupsInAgents} from "../js/agentsSide.js";import {enterGroups} from "../js/groupsSlide.js";import {embedded} from "../js/embed.js";import GlassDropdown from "../components/GlassDropdown.vue";import {f7} from "framework7-vue";import TerminalPane from "../TerminalPane.vue";import MessageSearchResults from "../components/MessageSearchResults.vue";import {startGroupDrag} from "../js/groupDrag.js";import {fenceSourceDrag} from "../js/sourceFence.js";import {avatarShape,defaultAvatar} from "../js/avatarShape.js";import {labelled} from "../js/agent-i18n.js";import {lang} from "../js/i18n.js";export default {components:{TerminalPane,MessageSearchResults,GlassDropdown},mounted(){for(const name of ['pointerdown','touchstart','mousedown'])this.$el.addEventListener(name,fenceSourceDrag,{capture:true,passive:true});},beforeUnmount(){for(const name of ['pointerdown','touchstart','mousedown'])this.$el.removeEventListener(name,fenceSourceDrag,{capture:true});},directives:{focus:{mounted:el=>{el.focus();el.select?.();}}},setup(){const w=inject("workspace");
  // While an agent is answering, its light turns into a small spinner, on this list
  // only: the conversation has its typing bubble.
  // Work left running in the background (a subagent, a command) spins too, after
@@ -136,7 +138,7 @@ import {inject,ref,computed,nextTick} from "vue";import {listIsColumn} from "../
  const waitingChoice=c=>{const p=c.terminalPrompt;if(!p||w.user.value?.role!=='admin')return '';const what=(p.title||'').replace(/^[☐☒✔\s]+/,'').trim()||p.body?.split('\n')[0]?.trim()||p.options?.[0]?.label||'';return w.ct('終端機在等你選擇')+(what?'：'+what:'');};
  // The words by Select all's circle on a phone's crowded row: 全選 for both states in Chinese, none in English, which has no room.
  const shortAll=computed(()=>lang.value==='zh-TW'?w.ct('全選'):'');
- return {...w,shortAll,groupsInAgents,embedded,openGroups,labelled,fromColumn,onPosition,waitingChoice,sourcesOpen,sourcesPoint,openSources,sourceIcon,sourceLabel,thinking,presenceLabel,startGroupDrag,avatarShape,defaultAvatar,openDeleted,isStopped,swipePause,swipeStart,swipeDelete,swiped,justSwiped};}};
+ return {...w,connectionTrouble,shortAll,groupsInAgents,embedded,openGroups,labelled,fromColumn,onPosition,waitingChoice,sourcesOpen,sourcesPoint,openSources,sourceIcon,sourceLabel,thinking,presenceLabel,startGroupDrag,avatarShape,defaultAvatar,openDeleted,isStopped,swipePause,swipeStart,swipeDelete,swiped,justSwiped};}};
 </script>
 
 <style scoped>

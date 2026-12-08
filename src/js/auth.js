@@ -6,39 +6,93 @@ export { api } from './api.js';
 export const currentUser = ref(null);
 export const authLoading = ref(true);
 export const authError = ref(null);
+// The server could not be reached while the app shows the account it last saw signed in;
+// App.vue says so above the page until a check gets through.
+export const connectionTrouble = ref(false);
 
 export const isAuthenticated = computed(() => Boolean(currentUser.value));
 
-function applyUser(user) {
+// The account this device last saw signed in (the server's public fields only: id, name,
+// role, language and the like, no token), so a start with no network opens the app instead
+// of a blank or a spinner. Only the server saying so (401/403) or signing out forgets it.
+const REMEMBER_KEY = 'cc-agent-signed-in';
+function remember(user) {
+  try { if (user) localStorage.setItem(REMEMBER_KEY, JSON.stringify(user)); else localStorage.removeItem(REMEMBER_KEY); } catch { /* storage is optional */ }
+}
+function remembered() {
+  try { const user = JSON.parse(localStorage.getItem(REMEMBER_KEY) || 'null'); return user && user.id ? user : null; } catch { return null; }
+}
+
+function applyUser(user, { keep = true } = {}) {
   currentUser.value = user;
+  if (keep) remember(user);
   if (user?.language) setLang(user.language, { persist: false });
 }
 
 const VERIFY_TIMEOUT_MS = 8000, VERIFY_RETRY_FOR_MS = 90 * 1000;
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // Only the server saying so signs the page out. A check that fails any other way, the
 // service restarting for a new version, a proxy answering 502, a network that just
-// changed, is asked again for a while on the start page instead of showing the sign-in
-// screen; a sign-in still valid on the server was otherwise lost at every restart. Each
-// check keeps its own time limit.
+// changed, is asked again instead of showing the sign-in screen; a sign-in still valid on
+// the server was otherwise lost at every restart. Each check keeps its own time limit.
+// A device that remembers an account opens the app with it at once and checks behind it;
+// while checks fail, a note says the connection is down and they keep being asked until
+// one gets through, so a weak network still shows the app. Only a device never signed in
+// waits on the start page, and after 90 s shows the sign-in. Signing out while the checks
+// go on ends them: nothing puts the account back.
 const signedOut = (e) => e?.status === 401 || e?.status === 403;
-export async function verifyAuth() {
-  authLoading.value = true;
+let checking = null, wake = null;
+const nap = (ms) => new Promise((resolve) => {
+  const done = () => { clearTimeout(timer); if (wake === done) wake = null; resolve(); };
+  const timer = setTimeout(done, ms);
+  wake = done;
+});
+export function verifyAuth() {
+  if (!checking) checking = check().finally(() => { checking = null; });
+  return checking;
+}
+async function check() {
+  let shown = Boolean(currentUser.value);
+  if (!shown) {
+    const fallback = remembered();
+    if (fallback) { applyUser(fallback, { keep: false }); authLoading.value = false; shown = true; }
+    else authLoading.value = true;
+  }
   authError.value = null;
   try {
     let data;
     const until = Date.now() + VERIFY_RETRY_FOR_MS;
     for (let wait = 1000; ; wait = Math.min(wait * 2, 8000)) {
       try { data = await api('/auth/verify', { signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS) }); break; }
-      catch (e) { if (signedOut(e) || Date.now() + wait > until) throw e; await sleep(wait); }
+      catch (e) {
+        if (signedOut(e)) throw e;
+        // Shown, or signed in meanwhile from another tab: kept, with the note.
+        if (shown || currentUser.value) {
+          if (!currentUser.value) { connectionTrouble.value = false; return; }
+          if (!shown) { shown = true; authLoading.value = false; }
+          connectionTrouble.value = true;
+        } else if (Date.now() + wait > until) throw e;
+        await nap(wait);
+      }
     }
+    // Signed out while this check was on its way: its answer does not sign back in.
+    if (shown && !currentUser.value) { connectionTrouble.value = false; return; }
     applyUser(data.user);
-  } catch {
+    connectionTrouble.value = false;
+  } catch (e) {
+    connectionTrouble.value = false;
     currentUser.value = null;
+    if (signedOut(e)) remember(null);
   } finally {
     authLoading.value = false;
   }
+}
+
+// The device says it has lost or got back its network: say so at once, and check again
+// (back online, without waiting out the pause between checks).
+if (typeof window !== 'undefined' && window.addEventListener) {
+  window.addEventListener('offline', () => { if (currentUser.value) { connectionTrouble.value = true; void verifyAuth(); } });
+  window.addEventListener('online', () => { if (currentUser.value && connectionTrouble.value) { wake?.(); void verifyAuth(); } });
 }
 
 export async function login(username, password) {
@@ -67,6 +121,7 @@ export async function logout() {
     await api('/auth/logout', { method: 'POST' });
   } finally {
     currentUser.value = null;
+    remember(null);
   }
 }
 

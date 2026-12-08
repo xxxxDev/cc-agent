@@ -41,10 +41,16 @@ export async function forceAppUpdate({ onPhase = () => {} } = {}) {
       ]);
     }
     onPhase('reloading');
+    // The worker's own copy of the app (workbox-precache-*) stays: it is what opens the
+    // app when the network is bad, and the worker never fills it again until the next
+    // version installs. Emptying it here left every later start fetching the page from
+    // the network, black then white on a weak mobile network. A new
+    // worker brings its own copy and drops the old one (cleanupOutdatedCaches); only
+    // other caches are cleared.
     if (window.caches && caches.keys) {
       await Promise.race([
         (async () => {
-          const keys = await caches.keys();
+          const keys = (await caches.keys()).filter((k) => !k.startsWith('workbox-precache'));
           await Promise.all(keys.map((k) => caches.delete(k)));
         })(),
         sleep(CACHE_TIMEOUT_MS),
