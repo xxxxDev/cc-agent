@@ -28,6 +28,7 @@ const stateRoot = process.env.AGENT_DATA_DIR || fs.mkdtempSync(path.join(require
 fs.mkdirSync(stateRoot, { recursive: true, mode: 0o700 });
 // Named once the folder exists, so its real path, and so the name, is final.
 const tmuxSocket = require('../channel/tmuxSocket.cjs')(stateRoot);
+const channelMeta = require('../channel/channelMeta.cjs');
 // The shells opened from the terminal page's tabs (server/terminalShells.js).
 const shells = require('./terminalShells').create({stateRoot});
 // One file per person, plus one for the app-wide settings, so a heartbeat does
@@ -628,7 +629,7 @@ function referenceInfo(c){
 function launch(c) {
  // Deleted is an admin's decision and only an admin's restore undoes it.
  if(c.archived)throw error('Agent archived',409);
- const g=active(c);
+ const g=active(c);delete g.turnOpen;
  if(c.mode==='demo'){g.ready=true;g.phase='ready';g.heartbeat=Date.now();save(c);return;}
  if(['starting','ready','busy','handing-off'].includes(g.phase)&&g.heartbeat>Date.now()-15000)return;
  // A session seen before this start says nothing about the one started now.
@@ -744,6 +745,7 @@ function interrupt(c) {
  // No Stop follows Escape: what the scope refused in the turn is read now (its spool's task).
  wakeScope(c,g);
  for(const m of c.messages)if(m.role==='user'&&['queued','delivered'].includes(m.delivery))m.delivery='interrupted';
+ delete g.turnOpen;
  if(g.ready)g.phase='ready';
  g.lastError='已中斷這一輪。可以直接送出下一則訊息。';
  save(c);
@@ -1147,6 +1149,7 @@ function stop(c) {
   let changed=false;
   if(c.mode==='claude'&&g.tmuxKillPending){killTmux(g);changed=true;}
   if(g.limitResume||g.wrapUp){delete g.limitResume;delete g.wrapUp;changed=true;}
+  if(g.turnOpen){delete g.turnOpen;changed=true;}
   for(const m of c.messages)if(['queued','delivered'].includes(m.delivery)){m.delivery='interrupted';changed=true;}
   if(changed)save(c);
   return;
@@ -1162,7 +1165,7 @@ function stop(c) {
  permissions.cancel(g);g.compacting=false;g.compactPending=false;g.manualCompact=false;g.phase='stopped';g.ready=false;g.heartbeat=0;g.token=randomBytes(32).toString('hex');
  // Paused, deleted or restarted: a wake waiting for a usage limit is dropped, so a
  // task the owner stopped is not taken up again.
- delete g.limitResume;delete g.wrapUp;
+ delete g.limitResume;delete g.wrapUp;delete g.turnOpen;
  for(const m of c.messages)if(['queued','delivered'].includes(m.delivery)){m.delivery='interrupted';}
  save(c);
 }
@@ -2082,6 +2085,77 @@ function commandInGroup(owner,id,agentId,text){
  return groupView(x,true);
 }
 function searchGroup(owner,id,query){const x=groupFor(id,owner);return searchIn([{id:x.id,title:x.name,messages:x.messages}],query);}
+// The owner's own words while the agent is in a turn. Claude Code marks a channel event that
+// arrives mid-turn as not from its user, to be used as situational awareness only; words
+// entered at its own prompt while it works it takes as its user's, within the turn ("The user
+// sent a new message while you were working"). So such a message is pasted into the agent's
+// terminal, in the very tag the channel would have carried, and entered: one tmux command, so
+// nothing can come between the paste and its Enter. Claude Code wraps a paste as
+// <pasted_content id="…">, which the transcript readers take off (transcript.unpasted).
+// Only the words of the agent's own owner, and only an active admin's agent: the terminal is
+// theirs already (a member's agent never takes words at its prompt, where Claude Code reads
+// @ file mentions itself, outside the agent's scope). Entered only when the input line is
+// empty and nothing is in the way (a menu, copy mode, a permission card, words someone left
+// there); otherwise the message waits for the turn's end and goes by the channel then. A
+// screen without Claude Code's input box (another layout, a terminal that cannot be read) is
+// not guessed at: the message goes by the channel at once, as before. Neither is a Windows
+// terminal: psmux is not known to carry out the look and the paste below as tmux does.
+const INPUT_RULE=/^\s*[─━]{3,}(?:.*[─━])?\s*$/;
+// Claude Code's own grey hint in an empty input line while a message waits in its queue.
+const INPUT_HINTS=new Set(['❯','❯ Press up to edit queued messages']);
+// The input box at the bottom of the screen: 'empty', 'words', or null when there is none.
+function inputLine(screen){
+ const lines=String(screen||'').replace(/\r/g,'').split('\n');
+ let bottom=-1;for(let i=lines.length-1;i>=0&&i>=lines.length-12;i--)if(INPUT_RULE.test(lines[i])){bottom=i;break;}
+ if(bottom<1)return null;
+ let top=bottom-1;while(top>=0&&!INPUT_RULE.test(lines[top]))top--;
+ if(top<0)return null;
+ // Claude Code writes a no-break space after the pointer.
+ const inside=lines.slice(top+1,bottom).map(l=>l.replace(/\u00a0/g,' ')).filter(l=>l.trim());
+ if(!inside.length||!inside[0].trimStart().startsWith('❯'))return null;
+ return inside.length===1&&INPUT_HINTS.has(inside[0].trim())?'empty':'words';
+}
+// A terminal found in the way is looked at again only after this, not at every poll: the
+// look is two tmux calls on the server's thread.
+const TERMINAL_WAIT_MS=3000;
+const terminalBusyUntil=new Map();
+// {way:'type', pane} when the terminal can take the message now, {way:'wait'} when something
+// is in the way, {way:'channel'} when its screen is not one this knows.
+function terminalTakes(c,g){
+ if(platform.isWin)return {way:'channel'};
+ if(prompts.get(c.id)||(terminalBusyUntil.get(c.id)||0)>Date.now())return {way:'wait'};
+ const wait=()=>{terminalBusyUntil.set(c.id,Date.now()+TERMINAL_WAIT_MS);return {way:'wait'};};
+ try{
+  // The pane's id and mode, then its screen, in one call. Without bracketed paste on (Claude
+  // Code turns it on), each line of a paste would be entered by itself: the channel then.
+  const out=execFileSync('tmux',['-L',tmuxSocket,'display-message','-p','-t',g.tmux,'#{pane_in_mode} #{pane_id} #{bracket_paste_flag}',';','capture-pane','-p','-t',g.tmux],{encoding:'utf8',timeout:2000});
+  const nl=out.indexOf('\n'),[mode,pane,bracketed]=out.slice(0,nl).trim().split(' '),screen=out.slice(nl+1);
+  if(mode==='1')return wait();
+  if(!/^%\d+$/.test(pane||'')||bracketed!=='1')return {way:'channel'};
+  if(terminalPrompt.parse(screen))return wait();
+  const input=inputLine(screen);
+  return input==='empty'?{way:'type',pane}:input==='words'?wait():{way:'channel'};
+ }catch{return {way:'channel'};}
+}
+// Pasted bracketed, so its lines do not enter it early, then Enter. What could end the paste
+// early or move about the screen (escape and other control characters) goes as spaces.
+// True once tmux took it, or may have: a tmux that did not answer in time may still carry out a
+// command it was sent, so only its own refusal sends the message by the channel instead (a
+// message twice is worse than one late; the delivery check finds one that never came).
+function pasteIntoTerminal(c,pane,text){
+ const clean=String(text).replace(/\r\n?/g,'\n').replace(/[\u2028\u2029]/g,'\n').replace(/[^\P{Cc}\n\t]/gu,' ');
+ const buffer='cca-'+c.id.slice(0,8);
+ try{
+  execFileSync('tmux',['-L',tmuxSocket,'load-buffer','-b',buffer,'-'],{input:clean,timeout:2000});
+  try{execFileSync('tmux',['-L',tmuxSocket,'paste-buffer','-p','-d','-b',buffer,'-t',pane,';','send-keys','-t',pane,'Enter'],{timeout:2000});}
+  catch(e){if(e.signal||e.code==='ETIMEDOUT'){console.error(`pasting into ${c.id}: no answer from tmux`);return true;}throw e;}
+  return true;
+ }catch(e){
+  try{execFileSync('tmux',['-L',tmuxSocket,'delete-buffer','-b',buffer],{stdio:'ignore',timeout:2000});}catch{}
+  console.error(`pasting into ${c.id}: ${e.message}`);
+  return false;
+ }
+}
 const prompts=new Map(),promptGeneration=new Map(),capturing=new Set();
 // Starting a process holds the thread that starts it; on Windows that stalls every
 // page, so screens are read from a worker thread.
@@ -2280,7 +2354,7 @@ function bridge(c,action,data={}) {
   // its channel is polling and its session has finished a turn, so it is ready, and
   // the first message it is handed asks it to load what bootstrap gives (an agent told to translate everything sat on the waking screen with nothing running).
   // Not after an error or a usage limit at start-up, which stays shown.
-  if(g.phase==='starting'&&!g.compacting&&!g.manualCompact&&!g.bootstrapped&&!g.lastError&&!g.limitResume&&g.launchedAt&&Date.now()-g.launchedAt>STARTUP_TURN_GRACE_MS&&transcript.turnEndedSince(stateRoot,c,g.launchedAt)){try{markReady(c,g);g.startupSkipped=true;save(c);}catch(e){console.error(`ready without handshake for ${c.id}: ${e.message}`);}}
+  if(g.phase==='starting'&&!g.compacting&&!g.manualCompact&&!g.bootstrapped&&!g.lastError&&!g.limitResume&&g.launchedAt&&Date.now()-g.launchedAt>STARTUP_TURN_GRACE_MS&&transcript.turnEndedSince(stateRoot,c,g.launchedAt)){try{delete g.turnOpen;markReady(c,g);g.startupSkipped=true;save(c);}catch(e){console.error(`ready without handshake for ${c.id}: ${e.message}`);}}
   // Started with no start-up turn (config.quietStart): the session is ready once its channel
   // has been polling for a moment, with no model call at all; what bootstrap gives goes in front
   // of the first message instead (each start-up turn costs model calls on the whole context).
@@ -2307,7 +2381,16 @@ function bridge(c,action,data={}) {
   // message_id report-<id>), never inside a message another sender's tag is on; the
   // message itself follows on the next poll, into the same turn.
   const later=pending&&g.ready?(g.reportAsks||[]).filter(a=>a.when==='next'):[];
-  if(later.length){g.reportAsks=g.reportAsks.filter(a=>a.when!=='next');g.phase='busy';save(c);return {message:{id:'report-'+later[0].id,text:askText(later,true),sender:'automatic'}};}
+  if(later.length){g.reportAsks=g.reportAsks.filter(a=>a.when!=='next');g.turnOpen=true;g.phase='busy';save(c);return {message:{id:'report-'+later[0].id,text:askText(later,true),sender:'automatic'}};}
+  // The owner's own message while the agent is in a turn goes into its terminal
+  // (pasteIntoTerminal), or waits for the turn's end when the terminal cannot take it now.
+  // Busy with no turn handed over yet (g.turnOpen, set as a message is handed over and cleared at
+  // the turn's end) is not in a turn: send() marks a ready agent busy as the message is queued,
+  // and a new session's first message would find its input line showing Claude Code's
+  // suggestion (❯ Try "…"), take it for words typed there and wait for a turn that never began.
+  const midTurn=pending&&g.ready&&c.mode==='claude'&&(g.phase==='busy'?g.turnOpen===true:busyElsewhere(c,g));
+  const terminal=midTurn&&g.tmux&&senderOf(c,pending).sender==='owner'&&ownerIsActiveAdmin(c.owner)?terminalTakes(c,g):{way:'channel'};
+  if(terminal.way==='wait')return {rotate:c.pendingRotation};
   if(pending&&g.ready){// Working for a group from the moment its message is handed over, and for nothing
   // else once any other message is.
   // A group chat named with @ in its own chat counts the same: what the
@@ -2316,7 +2399,7 @@ function bridge(c,action,data={}) {
   if(!pending.wrapUp)c.groupContext=pending.group?{id:pending.group.id,at:Date.now()}:named?{id:named.id,at:Date.now()}:null;const skipped=g.startupSkipped&&!g.bootstrapped;if(skipped){g.bootstrapped=true;pending.startupReminded=true;}else delete pending.startupReminded;const quietFirst=!!g.startupContextDue;if(quietFirst){delete g.startupContextDue;if(!g.hookWaitFrom)g.hookWaitFrom=Date.now();}
   const text=(skipped?STARTUP_REMINDER:'')+(pending.quietResent?QUIET_RESENT:'')+(pending.deliveryResent?DELIVERY_RESENT:'')+(quietFirst?startupContext(c):'')+profileMessage(c,g,pending.peer?peerWrap(c,pending,neutralSender(attachments.channelText(stateRoot,c,pending))):scheduleNote(pending)+limitResumeNote(pending)+wrapUpNote(pending)+groupNote(c,pending)+mentionNote(pending)+neutralSender(attachments.channelText(stateRoot,c,pending)));pending.delivery='delivered';pending.deliveredAt=new Date().toISOString();{const mark=c.mode==='claude'?transcript.transcriptMark(stateRoot,c):null;if(mark)pending.transcriptMark=mark;else delete pending.transcriptMark;
    // Where the look for messages to other agents starts: this turn, or the session's start.
-   if(!g.sentMark)g.sentMark=mark||{session:g.sessionId,at:0};}g.deliveryEpoch=(g.deliveryEpoch||0)+1;g.phase='busy';if(quietFirst)pending.quietCheck=true;save(c);if(quietFirst)quietCheckLater(c,g,pending);return {message:{id:pending.id,text,...senderOf(c,pending),...replyMeta(pending)},rotate:c.pendingRotation};}
+   if(!g.sentMark)g.sentMark=mark||{session:g.sessionId,at:0};}g.turnOpen=true;g.deliveryEpoch=(g.deliveryEpoch||0)+1;g.phase='busy';if(quietFirst)pending.quietCheck=true;save(c);if(quietFirst)quietCheckLater(c,g,pending);const message={id:pending.id,text,...senderOf(c,pending),...replyMeta(pending)};if(terminal.way==='type'&&pasteIntoTerminal(c,terminal.pane,channelMeta.tag(message))){pending.typed=true;save(c);return {rotate:c.pendingRotation};}return {message,rotate:c.pendingRotation};}
   return {rotate:c.pendingRotation};
  }
  // An agent sets up a long-running schedule the owner agreed to in its conversation;
@@ -2675,7 +2758,7 @@ function bridge(c,action,data={}) {
   permissions.cancel(g);
   // The turn's last batch: its hooks ran before this Stop did, so its spool is read now.
   wakeScope(c,g);
-  asksWait(g);
+  asksWait(g);delete g.turnOpen;
   // The turn really ended (no Stop held back above, none seen twice): the API errors in a row
   // are counted from 0 again.
   if(!data.failed)delete g.errorResumes;
@@ -2696,7 +2779,7 @@ function bridge(c,action,data={}) {
   if(failureKey)g.failureKeys=[...(g.failureKeys||[]),failureKey].slice(-32);
   // The transcript may have no end for this turn (transcript.js overUnrecorded).
   g.turnFailedAt=Date.now();
-  permissions.cancel(g);asksWait(g);
+  permissions.cancel(g);asksWait(g);delete g.turnOpen;
   delete g.stopReceipt;
   // A failure ends the batch already taken, without dropping questions still queued for the next turn.
   const unanswered=pendingReplies(c);

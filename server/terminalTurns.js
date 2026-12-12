@@ -159,7 +159,8 @@ function track(state, record) {
       push(state, {kind: 'prompt', uuid: record.uuid, at: record.timestamp || null, text: typed.text, pictures: typed.pictures, sources: []});
       return;
     }
-    if (state.open && /^\s*(<channel\b|Another Claude session sent a message)/.test(queued)) state.open.mixed = true;
+    // The owner's message CC Agent pasted in comes as a paste around its channel tag.
+    if (state.open && /^\s*(<channel\b|<pasted_content id="[\w-]{1,32}">\n?<channel\s+source="executive"\s|Another Claude session sent a message)/.test(queued)) state.open.mixed = true;
     return;
   }
   if (record.type === 'user') {

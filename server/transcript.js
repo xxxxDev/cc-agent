@@ -315,7 +315,7 @@ function trackSkills(state, record) {
 function trackQueue(state, record) {
   if (record.type === 'user' && typeof record.message?.content === 'string' && record.message.content.trimStart().startsWith(RUNNER_START)) { state.queue = []; return; }
   if (record.type !== 'queue-operation') return;
-  const id = typeof record.content === 'string' ? CHANNEL_OPEN.exec(record.content)?.[1] || null : null;
+  const id = typeof record.content === 'string' ? CHANNEL_OPEN.exec(unpasted(record.content))?.[1] || null : null;
   if (record.operation === 'enqueue') { state.queue.push(id); if (id) state.enqueued.add(id); }
   else if (record.operation === 'dequeue') state.queue.shift();
   else if (record.operation === 'remove') { const at = state.queue.indexOf(id); if (at >= 0) state.queue.splice(at, 1); }
@@ -961,6 +961,12 @@ function waiting(stateRoot, conversation) {
 // the model wrote after replying. So a bubble in the web UI and its transcript
 // segment are matched by id.
 const CHANNEL_OPEN = /^<channel\s+source="executive"\s+message_id="([0-9a-f-]{36})"/;
+// The owner's message CC Agent pasted into a busy agent's terminal (agentStore
+// pasteIntoTerminal): Claude Code wraps a paste as <pasted_content id="…">…</pasted_content
+// id="…">. Only around an executive channel tag is it taken off, so the message is read as the
+// channel one it is.
+const PASTED_CHANNEL = /^<pasted_content id="([\w-]{1,32})">\n?(<channel\s+source="executive"\s[\s\S]*?)\n?<\/pasted_content id="\1">\s*$/;
+const unpasted = text => typeof text === 'string' ? (PASTED_CHANNEL.exec(text)?.[2] ?? text) : text;
 const MAX_TEXT = 20000;      // per block
 const MAX_RECORDS = 400;     // per turn
 const MAX_FILE = 64 * 1024 * 1024;
@@ -980,11 +986,11 @@ const clip = value => {
 // Claude Code queues it and records it as an attachment (every bubble after such a message had "no transcript record").
 function queuedPrompt(record) {
   return record?.type === 'attachment' && record.attachment?.type === 'queued_command' && typeof record.attachment.prompt === 'string'
-    ? record.attachment.prompt : null;
+    ? unpasted(record.attachment.prompt) : null;
 }
 function channelId(record) {
   const content = record?.message?.content;
-  const text = typeof content === 'string' ? content : queuedPrompt(record);
+  const text = typeof content === 'string' ? unpasted(content) : queuedPrompt(record);
   return typeof text === 'string' ? (CHANNEL_OPEN.exec(text)?.[1] || null) : null;
 }
 
@@ -1230,7 +1236,7 @@ function history(stateRoot, conversation, skipped = new Set()) {
         if (record.isCompactSummary) continue;
         // CC Agent's own notice into the turn: left out within the exchange it came into,
         // which goes on as before; only its own text when more follows in the record.
-        let content = record.message.content, notice = false;
+        let content = unpasted(record.message.content), notice = false;
         while (EXECUTIVE_NOTICE.test(content)) { content = content.replace(EXECUTIVE_NOTICE, ''); notice = true; }
         if (notice && !content.trim()) { skipped.add(record.uuid); continue; }
         if (WEB_TURN.test(content)) {
