@@ -50,6 +50,8 @@
       <!-- The peer link: pairing with another machine. -->
       <!-- The direct link (server/directLink.js): the page's calls and terminals by a WebRTC channel when the network allows. -->
       <f7-list-item class="direct-link" :title="ct('直連')" :footer="directLinkFooter"><template #media><f7-icon f7="bolt_horizontal"/></template><template #after><label class="toggle"><input type="checkbox" :aria-label="ct('直連')" :checked="directLink" @change="setDirectLink($event)"/><span class="toggle-icon"></span></label></template></f7-list-item>
+      <!-- Lid closed, the Mac stays awake (server/macSleep.js): pmset disablesleep through a sudoers rule the owner installs. -->
+      <f7-list-item v-if="macSleep?.available" class="mac-sleep" :title="ct('蓋上螢幕不睡眠')" :footer="macSleepFooter"><template #media><f7-icon f7="device_laptop"/></template><template #after><a v-if="!macSleep.allowed" href="#" class="link mac-sleep-setup" @click.prevent="openMacSleepSetup">{{ ct('設定方式') }}</a><label v-else class="toggle"><input type="checkbox" :aria-label="ct('蓋上螢幕不睡眠')" :checked="!!macSleep.on" :disabled="macSleepBusy" @change="setMacSleep($event)"/><span class="toggle-icon"></span></label></template></f7-list-item>
       <f7-list-item link class="peer-link-row" :title="ct('跨機連線')" @click.prevent="goPeerLink"><template #media><f7-icon f7="link"/></template></f7-list-item>
       <f7-list-item link :title="ct('範圍報告單')" :badge="openReports||null" badge-color="orange" @click.prevent="goReports"><template #media><f7-icon f7="lock_shield"/></template></f7-list-item>
       <!-- What people sent from Agent Profile's 「回報診斷」. -->
@@ -142,6 +144,29 @@ async function setOwnTab(key,event){
 async function setDirectLink(event){
  const value=event.target.checked,was=directLink.value;directLink.value=value;
  try{await saveAgentPreferences({directLink:value});toast(t('settingsSaved'));}catch(e){directLink.value=was;event.target.checked=was;f7.dialog.alert(e.message||t('settingsFailed'));}
+}
+// Stay awake with the lid closed: the Mac's pmset disablesleep, read and set by the service.
+const macSleep=ref(null),macSleepBusy=ref(false);
+async function loadMacSleep(){if(!isAdmin.value)return;try{macSleep.value=await api('/mac-sleep');}catch{macSleep.value=null;}}
+onMounted(loadMacSleep);
+async function setMacSleep(event){
+ const value=event.target.checked;macSleepBusy.value=true;
+ try{macSleep.value=await api('/mac-sleep',{method:'PUT',body:JSON.stringify({on:value})});toast(value?ct('已開啟：蓋上螢幕也不會睡眠'):ct('已關閉：蓋上螢幕會照常睡眠'));}
+ catch(e){event.target.checked=!value;f7.dialog.alert(e.code==='not-allowed'?ct('還沒加權限設定，請先照「設定方式」加上。'):ct('Mac 沒有套用這個設定。'));await loadMacSleep();}
+ finally{macSleepBusy.value=false;}
+}
+const macSleepFooter=computed(()=>{
+ const m=macSleep.value;if(!m)return '';
+ if(!m.allowed)return ct('要先在這台 Mac 加一條權限設定，才能從這裡切換。');
+ return ct('開著時蓋上螢幕，電腦、網路和 agent 都照常運作；放進背包會發燙、耗電，用完記得關。')+' '+(m.on===null?ct('目前狀態讀不到'):m.on?ct('目前：開'):ct('目前：關'));
+});
+function openMacSleepSetup(){
+ const m=macSleep.value||{};const pre=v=>'<pre style="white-space:pre-wrap;word-break:break-all;user-select:all;-webkit-user-select:all;font-size:12px;text-align:left;margin:6px 0;padding:8px 10px;border-radius:8px;background:rgba(127,127,127,.18)">'+escapeHtml(v)+'</pre>';
+ const html='<div style="text-align:left">'+escapeHtml(ct('在這台 Mac 打開終端機，貼上下面這行，輸入你的登入密碼。它只允許你這個帳號不用密碼執行「pmset -a disablesleep 1」和「0」這兩條指令，其他 sudo 不受影響。'))+pre(m.install||'')+escapeHtml(ct('要撤銷時執行：'))+pre(m.uninstall||'')+'</div>';
+ f7.dialog.create({title:ct('蓋上螢幕不睡眠'),cssClass:'mac-sleep-dialog',text:html,verticalButtons:true,buttons:[
+  {text:ct('複製指令'),close:false,onClick:async()=>{try{await navigator.clipboard.writeText(m.install||'');toast(ct('已複製'));}catch{f7.dialog.alert(m.install||'');}}},
+  {text:ct('重新檢查'),onClick:async()=>{await loadMacSleep();toast(macSleep.value?.allowed?ct('已可以切換'):ct('還沒加權限設定'));}},
+  {text:ct('關閉'),bold:true}]}).open();
 }
 const directNow=ref(directState());let stopDirectWatch=null;
 onMounted(()=>{stopDirectWatch=onDirectState(s=>{directNow.value=s;});});

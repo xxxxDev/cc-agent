@@ -88,6 +88,11 @@ app.get('/api/claude-login',verifyToken,adminOnly,(req,res)=>{
 app.post('/api/claude-login/start',verifyToken,adminOnly,(req,res,next)=>{try{res.set('Cache-Control','private, no-store');res.json(agents.loginStart());}catch(e){next(e);}});
 app.post('/api/claude-login/code',verifyToken,adminOnly,(req,res,next)=>{try{res.set('Cache-Control','private, no-store');res.json(agents.loginCode(req.body?.code));}catch(e){next(e);}});
 app.post('/api/claude-login/cancel',verifyToken,adminOnly,(req,res,next)=>{try{res.set('Cache-Control','private, no-store');res.json(agents.loginCancel());}catch(e){next(e);}});
+// Stay awake with the lid closed (macSleep.js): the Mac's own setting, so an admin's; it runs
+// only the two fixed pmset commands a sudoers rule the owner installed allows.
+const macSleep=require('./macSleep').create({audit:(...a)=>{try{require('./services/audit').audit(...a);}catch{}}});
+app.get('/api/mac-sleep',verifyToken,adminOnly,async(req,res,next)=>{try{res.set('Cache-Control','private, no-store');res.json(await macSleep.status());}catch(e){next(e);}});
+app.put('/api/mac-sleep',verifyToken,adminOnly,async(req,res,next)=>{try{res.set('Cache-Control','private, no-store');res.json(await macSleep.set(req.body?.on,{userId:req.userId,name:req.username}));}catch(e){next(e);}});
 app.get('/api/agent-list',(req,res)=>res.json(agents.listPreferences(req.userId)));
 // Schedules: everyone sees their own agents'
 // schedules, an admin every agent's; only an admin adds, approves or changes one.
