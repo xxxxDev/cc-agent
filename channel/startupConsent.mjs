@@ -18,7 +18,8 @@ export function addedFolderConsent(screen,dirs,home=''){
  const dir=dirs.find(d=>flat(d)===shown||(home&&flat(d).startsWith(flat(home)+'/')&&'~'+flat(d).slice(flat(home).length)===shown));
  if(!dir)return null;
  if(/❯\s*Yes, add it/.test(screen))return {dir,answer:'yes'};
- if(/❯\s*No, exit/.test(screen))return {dir,answer:'no'};
+ // Newer Claude Code words it "No, start without it".
+ if(/❯\s*No, (?:exit|start without it)/.test(screen))return {dir,answer:'no'};
  return null;
 }
 export function startupConsent(screen,cwd){
@@ -78,7 +79,7 @@ export function consentWatcher({cwd,addedDirs=[],home='',capture,keys,startupUnt
   // An added folder, during start-up only. Its choices wrap round, and
   // Claude Code takes Enter only straight after a move: so after each key two passes with the
   // question unchanged before the next (a Down not drawn yet would carry the mark back to No);
-  // Down on "No, exit"; Enter only when "Yes, add it" is marked; and an Enter that
+  // Down on "No, exit" or "No, start without it"; Enter only when "Yes, add it" is marked; and an Enter that
   // did not take is followed by Up and Down, so the next Enter comes straight after a move.
   // A question that stays is said once (onAddedStuck), with what was on the screen.
   const added=starting?addedFolderConsent(screen,addedDirs,home):null;
