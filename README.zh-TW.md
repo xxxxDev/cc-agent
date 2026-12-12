@@ -153,7 +153,7 @@ npm start
 ## 相關專案
 
 - **[castpane](https://github.com/xxxxDev/castpane)**：在瀏覽器裡看並操作你的 Mac，手機或另一台電腦都可以。Mac 裝一個 App，手機不用裝任何東西，一個網頁還能看多台 Mac。
-- **[agent-courier](https://github.com/xxxxDev/agent-courier)**：讓你自己幾台電腦上的一般 Claude Code session 透過 SSH 互傳訊息，就像 CC Agent 的跨機連線之於它的 agent。
+- **[agent-courier](https://github.com/xxxxDev/agent-courier)**：讓你自己幾台電腦上的一般 Claude Code、Codex CLI、Antigravity CLI session 透過 SSH 互傳訊息，就像 CC Agent 的跨機連線之於它的 agent。
 
 ## 限制
 

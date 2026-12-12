@@ -153,7 +153,7 @@ Most of the product's own values (storage keys, labels, settings) live in `serve
 ## Related projects
 
 - **[castpane](https://github.com/xxxxDev/castpane)**: see and control your Mac from a phone or another computer, in the browser. One Mac app, nothing to install on the phone, several Macs in one web app.
-- **[agent-courier](https://github.com/xxxxDev/agent-courier)**: messages between plain Claude Code sessions on your own machines, over SSH, as CC Agent's peer link does for its agents.
+- **[agent-courier](https://github.com/xxxxDev/agent-courier)**: messages between plain Claude Code, Codex CLI and Antigravity CLI sessions on your own machines, over SSH, as CC Agent's peer link does for its agents.
 
 ## Limits
 
