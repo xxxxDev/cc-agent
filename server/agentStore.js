@@ -2070,7 +2070,7 @@ function haltForGroup(c,x){
  // A turn stopped with Esc gets no Stop hook: closed here, as interrupt() does, but
  // only the group's message; the rest of its queue stays. What the scope refused in it is
  // read now, as interrupt() does.
- permissions.cancel(g);
+ permissions.cancel(g);delete g.turnOpen;
  wakeScope(c,g);
  for(const m of c.messages)if(m.role==='user'&&m.delivery==='delivered'&&m.group?.id===x.id)m.delivery='interrupted';
  if(g.ready)g.phase='ready';
@@ -3784,7 +3784,10 @@ function pollLost(c,id){
  const g=active(c),m=c.messages.find(x=>x.id===id);
  if(!m||m.role!=='user'||m.delivery!=='delivered')return false;
  monitor.event('delivery-lost',c,g,{message:id,how:'poll answer not received'});
- unhand(c,g,m);save(c);return true;
+ // Handed alone and lost on the way, it never began a turn: the agent is not in one, so the
+ // owner's next message is not taken as mid-turn.
+ const others=c.messages.some(x=>x!==m&&x.role==='user'&&x.delivery==='delivered'&&x.generation===c.generation);
+ unhand(c,g,m);if(!others)delete g.turnOpen;save(c);return true;
 }
 function resendUnreceived({now=Date.now()}={}){
  const sent=[];
