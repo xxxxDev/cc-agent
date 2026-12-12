@@ -2367,12 +2367,12 @@ function bridge(c,action,data={}) {
   // A report's question, into the turn still running (askExplain): no bubble, no delivery mark.
   // A refused prompt of a full-access agent's: said into the turn, once.
   const note=g.phase==='busy'&&(g.promptNotes||[])[0];
-  if(note){g.promptNotes=g.promptNotes.slice(1);save(c);return {message:{id:'prompt-'+note.id,text:promptText(note),sender:'automatic'}};}
+  if(note){g.promptNotes=g.promptNotes.slice(1);save(c);handedAside.set(c.id,{id:'prompt-'+note.id,notes:[note],gen:g.number,turn:!!g.turnOpen});return {message:{id:'prompt-'+note.id,text:promptText(note),sender:'automatic'}};}
   // A question about a report that is not there (filed in memory before a kill, filed again
   // since under another id) is let go.
   if((g.reportAsks||[]).some(a=>!reports.get(a.id))){g.reportAsks=g.reportAsks.filter(a=>reports.get(a.id));save(c);}
   const ask=g.phase==='busy'&&(g.reportAsks||[]).find(a=>a.when==='now');
-  if(ask){g.reportAsks=g.reportAsks.filter(a=>a!==ask);save(c);return {message:{id:'report-'+ask.id,text:askText([ask]),sender:'automatic'}};}
+  if(ask){g.reportAsks=g.reportAsks.filter(a=>a!==ask);save(c);handedAside.set(c.id,{id:'report-'+ask.id,asks:[ask],gen:g.number,turn:!!g.turnOpen});return {message:{id:'report-'+ask.id,text:askText([ask]),sender:'automatic'}};}
   const pending=c.messages.find(m=>m.delivery==='queued');
   // What the hooks wrote since the timer last looked is read now; it does not hold the message.
   if(pending&&g.ready)wakeScope(c,g);
@@ -2381,7 +2381,7 @@ function bridge(c,action,data={}) {
   // message_id report-<id>), never inside a message another sender's tag is on; the
   // message itself follows on the next poll, into the same turn.
   const later=pending&&g.ready?(g.reportAsks||[]).filter(a=>a.when==='next'):[];
-  if(later.length){g.reportAsks=g.reportAsks.filter(a=>a.when!=='next');g.turnOpen=true;g.phase='busy';save(c);return {message:{id:'report-'+later[0].id,text:askText(later,true),sender:'automatic'}};}
+  if(later.length){g.reportAsks=g.reportAsks.filter(a=>a.when!=='next');g.turnOpen=true;g.phase='busy';save(c);handedAside.set(c.id,{id:'report-'+later[0].id,asks:later,gen:g.number,turn:!!g.turnOpen});return {message:{id:'report-'+later[0].id,text:askText(later,true),sender:'automatic'}};}
   // The owner's own message while the agent is in a turn goes into its terminal
   // (pasteIntoTerminal), or waits for the turn's end when the terminal cannot take it now.
   // Busy with no turn handed over yet (g.turnOpen, set as a message is handed over and cleared at
@@ -3779,9 +3779,23 @@ function unhand(c,g,m){
  // Phase and turn stay: the agent is ready, so the next poll hands it over again into the same
  // open turn (and a turn another message or a report's question opened is not ended by this).
 }
+// A report's question or a refused prompt's note handed by the poll is no message of the chat:
+// what was taken out of line for it is kept here until the next one, so a poll answer that does
+// not get through puts it back.
+const handedAside=new Map();
 function pollLost(c,id){
  if(c.archived||c.mode!=='claude')return false;
- const g=active(c),m=c.messages.find(x=>x.id===id);
+ const g=active(c),aside=handedAside.get(c.id);
+ if(aside&&aside.id===id){
+  handedAside.delete(c.id);
+  // Its turn over (or another start) by now: what the turn's end does with what was still waiting
+  // (asksWait) is done here too: a refused prompt's note goes, a question waits for the next message.
+  const open=aside.gen===g.number&&aside.turn&&!!g.turnOpen;
+  if(aside.notes&&open)g.promptNotes=[...aside.notes,...(g.promptNotes||[])];
+  if(aside.asks)g.reportAsks=[...aside.asks.filter(a=>!(g.reportAsks||[]).some(b=>b.id===a.id)).map(a=>open?a:{...a,when:'next'}),...(g.reportAsks||[])];
+  monitor.event('delivery-lost',c,g,{message:id,how:'poll answer not received'});save(c);return true;
+ }
+ const m=c.messages.find(x=>x.id===id);
  if(!m||m.role!=='user'||m.delivery!=='delivered')return false;
  monitor.event('delivery-lost',c,g,{message:id,how:'poll answer not received'});
  // Handed alone and lost on the way, it never began a turn: the agent is not in one, so the
