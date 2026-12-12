@@ -4537,8 +4537,13 @@ function replyMeta(m){
 // never from its words. owner: its owner typed it (on the page or
 // in a group); automatic: CC Agent itself (a schedule, the wrap-up check, a usage
 // limit's wake-up).
+// A display name with ' & " < or > (O'Neil, R&D) used to be left off the tag altogether; it
+// now reaches the agent with those five as their full-width look-alikes, which cannot end
+// or open anything in the <channel> tag. Control characters still drop it.
+const TAG_MARKS={'<':'＜','>':'＞','"':'＂',"'":'’','&':'＆'};
+const tagSafe=v=>v.replace(/[<>"'&]/g,c=>TAG_MARKS[c]);
 function senderOf(c,m){
- const plainName=u=>{const v=typeof u==='string'?u.trim():'';return v&&v.length<=64&&!/[<>"'&\p{C}]/u.test(v)?v:'';};
+ const plainName=u=>{const v=typeof u==='string'?tagSafe(u.trim()):'';return v&&v.length<=64&&!/[<>"'&\p{C}]/u.test(v)?v:'';};
  const name=u=>plainName(u)?{senderUsername:plainName(u)}:{};
  // An agent on a paired machine (peer link): the machine as paired here, the agent as
  // that machine named it.
