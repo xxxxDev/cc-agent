@@ -131,6 +131,7 @@ const blank = () => ({
   sends: new Map(),
   tools: 0,
   lastAt: null,
+  apiAt: null,
   lastError: false,
   quotaReset: null,
   compactions: [],
@@ -289,7 +290,8 @@ function overUnrecorded(state, run) {
   return at <= (run?.launchedAt || 0) || (state.lastError && state.running.size === 0 && at <= (run?.turnFailedAt || 0));
 }
 function inTurn(state, now = Date.now(), run = null) {
-  return !!state.turnOpen && !overUnrecorded(state, run) && (state.running.size > 0 || now - Date.parse(state.lastAt || 0) < TURN_QUIET_MS);
+  const active = Math.max(Date.parse(state.lastAt || 0) || 0, Date.parse(state.apiAt || 0) || 0);
+  return !!state.turnOpen && !overUnrecorded(state, run) && (state.running.size > 0 || now - active < TURN_QUIET_MS);
 }
 
 // The skills Claude Code offered the model, as it listed them: a full listing when
@@ -369,10 +371,15 @@ function absorb(state, record) {
   // Prompts typed in the terminal and their answers, for the chat (terminalTurns.js).
   terminalTurns.track(state.terminal, record);
   trackTyped(state, record);
+  // Newer Claude Code writes a record of each call to the model as it makes it, but
+  // after compacting in the middle of a turn holds the turn's own records back until
+  // the turn ends, so an agent at work showed as idle. The calls are work in the turn;
+  // they keep it from going quiet, and nothing more.
+  if (record.type === 'api-request') { later(state, 'apiAt', record.timestamp); return; }
   const message = record.message;
   if (!message) return;
   // A prompt is activity too: a turn that has only just opened is in it.
-  if (record.timestamp) state.lastAt = record.timestamp;
+  later(state, 'lastAt', record.timestamp);
   state.lastError = record.type === 'assistant' && record.isApiErrorMessage === true;
   // A new prompt starts a new turn, whoever sent it: an agent resumed from a
   // terminal or a channel plugin's session would otherwise report the whole
@@ -404,7 +411,12 @@ function absorb(state, record) {
     // page clears it; that is already in the chat.
     else if (block.type === 'text' && record.type === 'assistant' && typeof block.text === 'string' && block.text.trim()) state.note = block.text.replace(/\s+/g, ' ').trim();
   }
-  if (record.timestamp) state.lastAt = record.timestamp;
+  later(state, 'lastAt', record.timestamp);
+}
+// Activity only moves forward: the summary a compaction writes carries the time of an
+// earlier message, and taken as the latest it made a turn in progress look long quiet.
+function later(state, key, timestamp) {
+  if (timestamp && !(Date.parse(timestamp) <= Date.parse(state[key] || 0))) state[key] = timestamp;
 }
 
 // Messages between agents' sessions: one that
