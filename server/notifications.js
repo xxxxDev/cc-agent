@@ -1,7 +1,10 @@
 const {getDefaultPushService}=require('./services/pushService');
 const {getPushConfig}=require('./services/pushCrypto');
+// Outside a group @owner does nothing; a leading one is left out of the push. Same rule as
+// MessageList.vue.
+const dropOwnerTag=text=>String(text||'').replace(/^\s*@owner(?![\w.-])[ \t]*[,，:：]?[ \t]*/i,'');
 // One agent reply, as the push layer takes it.
-function replyNotification(c,m){return {conversationId:c.id,replyId:m.id,ownerUserId:c.owner,agentName:c.title,replyText:m.notifyText||m.text,...(c.groupId?{groupId:c.groupId}:{})};}
+function replyNotification(c,m){return {conversationId:c.id,replyId:m.id,ownerUserId:c.owner,agentName:c.title,replyText:m.notifyText||(c.groupId?m.text:dropOwnerTag(m.text)),...(c.groupId?{groupId:c.groupId}:{})};}
 // One new scope report, from what was stored when it was filed, so a retry builds
 // the same notification even if the agent has been renamed since.
 // A cap notice (kind 'cap', or an old digest) carries its count.
