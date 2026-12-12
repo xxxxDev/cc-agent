@@ -6,7 +6,7 @@
        with its own list; nothing mixes them. -->
   <div class="agent-search-row">
    <f7-searchbar class="agent-search" :inline="true" :disable-button="false" :clear-button="true" :placeholder="ct('搜尋 Agent 或聊天記錄')" :value="search" @input="search=$event.target.value" @searchbar:clear="search=''"/>
-   <a class="link agent-source" href="#" role="button" :aria-label="labelled(ct('Agent 來源'),sourceLabel)" :title="sourceLabel" @click.prevent="openSources($event)"><img v-if="sourceIcon" :src="sourceIcon" alt="" width="42" height="42"/><i v-else class="icon f7-icons">ellipsis_circle</i></a>
+   <a class="link agent-source" :class="{plain:listSource==='all'||listSource==='recent'}" href="#" role="button" :aria-label="labelled(ct('Agent 來源'),sourceLabel)" :title="sourceLabel" @click.prevent="openSources($event)"><!-- All and Recent are no brand: their sign on the group button's own ground, not a picture of one. --><svg v-if="listSource==='all'" class="agent-source-sign" viewBox="0 0 48 48" aria-hidden="true" fill="currentColor"><rect x="13" y="13" width="9" height="9" rx="2"/><rect x="26" y="13" width="9" height="9" rx="2"/><rect x="13" y="26" width="9" height="9" rx="2"/><rect x="26" y="26" width="9" height="9" rx="2"/></svg><svg v-else-if="listSource==='recent'" class="agent-source-sign" viewBox="0 0 48 48" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><circle cx="24" cy="24" r="11"/><path d="M24 17.5V24l4.5 3"/></svg><img v-else-if="sourceIcon" :src="sourceIcon" alt="" width="44" height="44"/><i v-else class="icon f7-icons">ellipsis_circle</i></a>
    <!-- Group chats, beside the source, while they have no tab of their own (js/agentsSide.js). -->
    <a v-if="groupsInAgents&&!embedded" class="link agent-groups" href="#" role="button" :aria-label="ct('群聊')" :title="ct('群聊')" @click.prevent="openGroups"><i class="icon f7-icons">person_3_fill</i></a>
   </div>
@@ -148,11 +148,12 @@ import {inject,ref,computed,nextTick} from "vue";import {connectionTrouble} from
 .agent-search :deep(input) {text-overflow:ellipsis;}
 /* On a computer the row takes the list's own column, as the inset lists do in skin.css. */
 @media (min-width:1024px){.agent-search-row{max-width:min(828px,calc(100% - 32px));margin-left:auto;margin-right:auto;padding:0;}}
-.agent-groups {flex-shrink:0;width:44px;height:44px;border-radius:100px;display:flex;align-items:center;justify-content:center;background:var(--cc-glass-fill-subtle);box-shadow:var(--cc-shadow-ring-inset);color:inherit;}
+.agent-groups,.agent-source.plain {display:flex;align-items:center;justify-content:center;background:var(--cc-glass-fill-subtle);box-shadow:var(--cc-shadow-ring-inset);color:inherit;}
+.agent-groups {flex-shrink:0;width:44px;height:44px;border-radius:100px;}
 .agent-groups .icon {font-size:21px;}
-.agent-source {flex-shrink:0;width:42px;height:42px;}
-.agent-source img {width:42px;height:42px;border-radius:100px;display:block;}
-.agent-source .icon {font-size:42px;}
+.agent-source {flex-shrink:0;width:44px;height:44px;border-radius:100px;}
+.agent-source img,.agent-source-sign {width:44px;height:44px;border-radius:100px;display:block;}
+.agent-source .icon {font-size:44px;}
 .conversation-list :deep(.item-text) {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;white-space:normal;overflow:hidden;overflow-wrap:anywhere;text-overflow:ellipsis;margin-right:calc(var(--f7-list-chevron-icon-area,20px) + 8px);height:auto;max-height:calc(2 * var(--f7-list-item-text-line-height,21px));}
 .agent-delete {flex-shrink:0;width:32px;min-width:32px;padding:0;margin-left:8px;}
 /* Delete at the right end of the row: where the row has
