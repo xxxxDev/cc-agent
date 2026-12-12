@@ -3359,7 +3359,11 @@ function applySubagents(c){
 // subagent or command, no message delivered and unanswered, no terminal prompt, nobody at
 // its terminal. As reviveSilentChannels checks.
 function quietForRestart(c,g){
- if(['busy','starting','handing-off'].includes(g.phase)||g.compacting||g.manualCompact)return false;
+ // Busy only because a message waits to be handed over (send() marks it so) is not a turn: what
+ // is queued stays queued through the restart. A turn handed over and not ended still is, and
+ // one Claude is in by itself shows in its transcript below.
+ const onlyQueued=g.phase==='busy'&&g.turnOpen!==true&&c.messages.some(m=>m.delivery==='queued');
+ if((g.phase==='busy'&&!onlyQueued)||['starting','handing-off'].includes(g.phase)||g.compacting||g.manualCompact)return false;
  if(c.messages.some(m=>m.delivery==='delivered')||prompts.get(c.id))return false;
  const work=transcript.currentWork(stateRoot,c);
  return !work.inTurn&&!(work.background>0)&&!tmuxClients(g);
@@ -3676,7 +3680,8 @@ function relaunchMarked(){
  for(const c of state.conversations){
   if(!c.relaunchOnStart)continue;
   reconcile(c);const g=active(c);
-  if(!c.archived&&c.mode==='claude'&&g.phase!=='stopped'&&g.phase!=='error'&&!quietForRestart(c,g))continue;
+  // Busy waits for its answer here, a message only queued too: the mark stays for when it is ready.
+  if(!c.archived&&c.mode==='claude'&&g.phase!=='stopped'&&g.phase!=='error'&&(g.phase==='busy'||!quietForRestart(c,g)))continue;
   delete c.relaunchOnStart;save(c);
   if(!c.archived&&c.mode==='claude'&&['ready','awaiting-workspace','awaiting-confirmation'].includes(g.phase))restartKeeping(c);
  }
