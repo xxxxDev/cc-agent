@@ -23,11 +23,53 @@ export const INSTALL_TIMEOUT_MS = 30000;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// Settles when the worker that was installing gives up (its install failed): there is no
+// new version to wait for then, so the 30 s are not spent waiting for nothing.
+function gaveUp(worker) {
+  return new Promise((resolve) => {
+    if (!worker) return;
+    if (worker.state === 'redundant') return resolve();
+    worker.addEventListener?.('statechange', () => { if (worker.state === 'redundant') resolve(); });
+  });
+}
+
+// The page the old worker opens the app with is its copy of index.html in the worker's cache
+// (workbox-precache-*), stored under its revision. A new worker still installing fills that
+// same cache, so emptying it whole left the new worker's copy short of the files it had already
+// stored, and the next start without a network failed. Only the old index.html goes: the old
+// worker then fetches the page from the server, which brings the new version, and everything
+// else stays for both workers. The new revision is read from the server's sw.js (not in the
+// precache, so the old worker passes it to the network); every other revision of the page is
+// old. It is asked for as soon as a new worker is seen, so its answer has the whole wait to
+// come back; without an answer by then, the page stored last is taken for the new worker's.
+async function currentPageRevision() {
+  try {
+    const response = await fetch(`/sw.js?v=${Date.now()}`, { cache: 'no-store' });
+    if (!response.ok) return null;
+    return (await response.text()).match(/url:\s*"(?:\/)?index\.html",\s*revision:\s*"([^"]+)"/)?.[1] || null;
+  } catch {
+    return null;
+  }
+}
+
+async function dropOldPage(current) {
+  for (const name of (await caches.keys()).filter((k) => k.startsWith('workbox-precache'))) {
+    const cache = await caches.open(name);
+    const pages = (await cache.keys()).filter((request) => new URL(request.url).pathname === '/index.html');
+    const old = current
+      ? pages.filter((request) => new URL(request.url).searchParams.get('__WB_REVISION__') !== current)
+      : pages.slice(0, pages.length > 1 ? -1 : 1);
+    for (const request of old) await cache.delete(request);
+  }
+}
+
+
 export async function forceAppUpdate({ onPhase = () => {} } = {}) {
   onPhase('checking');
   // A newer worker still not in charge when the reload comes: the old one would open the
-  // old version from its copy, so that copy is dropped too and the page comes from the server.
+  // old version from its copy, so its page is dropped and the page comes from the server.
   let stillOld = false;
+  let newRevision = null;
   try {
     // Keep the registration (and therefore the PushSubscription) intact while
     // asking the browser for the newest worker, then wait for its takeover
@@ -49,7 +91,8 @@ export async function forceAppUpdate({ onPhase = () => {} } = {}) {
         if (!answered) await Promise.race([asked, swapped, sleep(deadline - Date.now())]);
         if (!swappedNow && (registration.installing || registration.waiting)) {
           onPhase('applying');
-          await Promise.race([swapped, sleep(Math.max(0, deadline - Date.now()))]);
+          currentPageRevision().then((revision) => { newRevision = revision; });
+          await Promise.race([swapped, gaveUp(registration.installing), sleep(Math.max(0, deadline - Date.now()))]);
           stillOld = !swappedNow && !!(registration.installing || registration.waiting);
         }
       }
@@ -64,8 +107,9 @@ export async function forceAppUpdate({ onPhase = () => {} } = {}) {
     if (window.caches && caches.keys) {
       await Promise.race([
         (async () => {
-          const keys = (await caches.keys()).filter((k) => stillOld || !k.startsWith('workbox-precache'));
+          const keys = (await caches.keys()).filter((k) => !k.startsWith('workbox-precache'));
           await Promise.all(keys.map((k) => caches.delete(k)));
+          if (stillOld) await dropOldPage(newRevision);
         })(),
         sleep(CACHE_TIMEOUT_MS),
       ]);
