@@ -23,6 +23,13 @@ export const INSTALL_TIMEOUT_MS = 30000;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// A new version on its way: installing or waiting, and not given up. A browser can say a
+// failed worker is redundant before taking it off the registration, so one still listed
+// there may already be gone.
+function onTheWay(registration) {
+  return [registration.installing, registration.waiting].some((worker) => worker && worker.state !== 'redundant');
+}
+
 // Settles when the worker that was installing gives up (its install failed): there is no
 // new version to wait for then, so the 30 s are not spent waiting for nothing.
 function gaveUp(worker) {
@@ -89,11 +96,11 @@ export async function forceAppUpdate({ onPhase = () => {} } = {}) {
         const asked = registration.update().then(() => true, () => true);
         const answered = await Promise.race([asked, sleep(UPDATE_TIMEOUT_MS).then(() => false)]);
         if (!answered) await Promise.race([asked, swapped, sleep(deadline - Date.now())]);
-        if (!swappedNow && (registration.installing || registration.waiting)) {
+        if (!swappedNow && onTheWay(registration)) {
           onPhase('applying');
           currentPageRevision().then((revision) => { newRevision = revision; });
           await Promise.race([swapped, gaveUp(registration.installing), sleep(Math.max(0, deadline - Date.now()))]);
-          stillOld = !swappedNow && !!(registration.installing || registration.waiting);
+          stillOld = !swappedNow && onTheWay(registration);
         }
       }
     }
