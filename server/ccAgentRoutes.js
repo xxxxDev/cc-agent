@@ -401,6 +401,8 @@ app.post('/api/conversations/:id/:action',(req,res,next)=>{try{
  case 'rename':if(typeof req.body.title!=='string'||!req.body.title.trim()||req.body.title.trim().length>80)throw agents.error('主題需為 1–80 字');c.title=req.body.title.trim();c.profileVersion=(c.profileVersion||0)+1;c.updatedAt=new Date().toISOString();agents.save();break;
  case 'archive':if(req.role!=='admin')throw agents.error('Agent 由管理員刪除。',403);agents.stop(c);try{agents.shells.closeAll(c);}catch(e){console.error('shells at archive:',e.message);}c.archived=true;c.archivedAt=new Date().toISOString();agents.save(c);break;
  case 'interrupt':agents.interrupt(c);break;
+ // 立即送出: keys into the agent's terminal, which is an admin's.
+ case 'send-now':if(req.role!=='admin')throw agents.error('Admin only',403);agents.sendNow(c);break;
  // The owner's own changes to the agent's checklists; the agent sees who made them.
  case 'checklist':agents.updateChecklist(c,req.body,'owner');break;
  // A choice in a menu waiting in the agent's terminal: the terminal is an admin's.

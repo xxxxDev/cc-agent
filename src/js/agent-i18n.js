@@ -1182,6 +1182,16 @@ const english = {
 // (agentStore interrupt, runCommand).
 "還在讀取這個 Agent 的對話紀錄，暫時不知道它是否在回覆中。請稍候幾秒再試。":"Still reading this agent's transcript, so it is not yet known whether it is replying. Try again in a few seconds.",
 "目前沒有進行中的回覆":"No reply is in progress",
+// 立即送出 on a message a busy agent has not read yet (agentStore sendNow).
+"立即送出":"Send now",
+"等待讀取":"Not read yet",
+"現在就讓 Agent 讀到；正在寫的回覆可能會被切斷":"Have the agent read it now; a reply being written may be cut off",
+"正在整理對話，請等它完成":"The conversation is being compacted. Wait for it to finish",
+"這則訊息已經讀到了，不用再送":"The agent has already read this message",
+"Agent 正在等你選擇或核准，請先處理":"The agent is waiting for your choice or approval first",
+"終端機裡有打到一半的字，或正在往回捲，請先處理":"The terminal has unfinished words in its input line, or is scrolled back. Clear that first",
+"現在沒辦法立即送出，這一步做完就會讀到":"It cannot be sent now. The agent reads it when this step ends",
+"無法立即送出，Claude 可能已離線，請重新連線":"Could not send now. Claude may be offline: reconnect",
 "只有 Claude Agent 可以中斷":"Only a Claude agent can be interrupted",
 "無法送出中斷，Claude 可能已離線，請重新連線":"Could not send the interrupt. Claude may be offline: reconnect",
 "Claude 正在處理，請等這一輪結束再執行指令。":"Claude is working. Wait for this turn to end before running a command.",

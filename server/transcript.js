@@ -955,11 +955,12 @@ function quotaReset(stateRoot, conversation) {
 
 // Web messages the current run's Claude still holds for a turn to come, and every
 // one it was ever handed; null when there is no transcript to ask.
-function waiting(stateRoot, conversation) {
+// soon: for a page's view, not read on the spot when far behind (readSoon): null until it is.
+function waiting(stateRoot, conversation, soon = false) {
   const run = (conversation?.runs || []).at(-1);
   if (conversation?.mode !== 'claude' || !run) return null;
   const file = locate(path.join(stateRoot, 'workspaces', conversation.id, 'g' + run.number), run.sessionId);
-  const state = file ? read(file) : null;
+  const state = file ? (soon ? readSoon(file) : read(file)) : null;
   return state ? {queued: new Set(state.queue.filter(Boolean)), handed: state.enqueued} : null;
 }
 

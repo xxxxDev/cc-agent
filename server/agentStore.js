@@ -289,7 +289,7 @@ function publicView(c,full=false,window) {
  const preview=String(lastMessage?.text||lastMessage?.attachments?.map(f=>f.name).join(', ')||'').replace(/\s+/g,' ').trim();
  // outsideChat: open to outside people now or before (outsideTaken), so the admin's
  // 交給 agent never offers it another person's diagnostic report.
- return {preview:Array.from(preview).slice(0,500).join('')+(Array.from(preview).length>500?'…':''),activeAt:lastMessage?.at||c.createdAt||null,id:c.id,...profile,...modelView(c),profileVersion:c.profileVersion||0,sessionModel:g.model||null,sessionEffort:g.effort||null,mode:c.mode,createdAt:c.createdAt,updatedAt:c.updatedAt,generation:c.generation,compactCount:g.compacts,threshold:c.threshold,thresholdOwn:!!c.thresholdOwn,wrapUp:c.wrapUpOff!==true,peerLink:peerView(c),outsideChat:outsideTaken(c),phase:alive&&busyElsewhere(c,g,work)?'busy':g.phase,catching:!!(alive&&work.catching),background:work.background,compacting:!!(g.manualCompact||g.compacting),compactingSince:(g.manualCompact||g.compacting)&&g.compactSince?new Date(g.compactSince).toISOString():null,compactPercent:(g.manualCompact||g.compacting)&&Number.isFinite(g.compactPercent)?g.compactPercent:null,connected:alive&&g.ready,tmux:g.tmux,sessionId:g.sessionId,pendingRotation:c.pendingRotation,checklists:c.checklists||[],avatar:c.avatar?'/api/conversations/'+c.id+'/avatar?v='+c.avatar.version:null,listGroup:c.listGroup||null,lastError:g.lastError||'',unread:unreadCount(c),toolPolicy:g.toolPolicy||'legacy',terminalPrompt:alive&&prompts.get(c.id)?.session===g.sessionId?(({key,title,body,options,selected,hint,since})=>({key,title,body,options,selected,hint,since}))(prompts.get(c.id)):null,permissions:permissions.pending(g),dormant:!!(g.dormant&&g.phase==='stopped'),...(full?{handoffSetting:handoffSetting(),subagents:c.subagents?subagentClean(c.subagents):null,subagentDefault:subagentDefault(),subagentsApply:subagentsApply(c),subagentPending:subagentPending(c),subagentWaiting:!!c.relaunchOnStart&&subagentPending(c),autoCompactOwn:autoCompactOwn(c),autoCompact:autoCompactOwn(c)?autoCompactValue(c.autoCompact.window):null,autoCompactDefault:autoCompactDefault(),autoCompactEffective:autoCompactSetting(c),autoCompactApply:autoCompactApply(c),autoCompactPending:autoCompactPending(c),autoCompactWaiting:!!c.relaunchOnStart&&autoCompactPending(c),memory:c.memory,...messageWindow(c,window),runs:c.runs.map(({token,seen,permissions,...x})=>x),usage:transcript.usage(stateRoot,c),progress:transcript.progress(stateRoot,c),terminalFiles:terminalFileAccess(c),contextUsage:c.mode==='claude'?contextUsage.view({dir:controlDir(c,g),alive,launchedAt:g.launchedAt,autoCompact:g.autoCompactEnv?.CLAUDE_CODE_AUTO_COMPACT_WINDOW}):null}:{})};
+ return {preview:Array.from(preview).slice(0,500).join('')+(Array.from(preview).length>500?'…':''),activeAt:lastMessage?.at||c.createdAt||null,id:c.id,...profile,...modelView(c),profileVersion:c.profileVersion||0,sessionModel:g.model||null,sessionEffort:g.effort||null,mode:c.mode,createdAt:c.createdAt,updatedAt:c.updatedAt,generation:c.generation,compactCount:g.compacts,threshold:c.threshold,thresholdOwn:!!c.thresholdOwn,wrapUp:c.wrapUpOff!==true,peerLink:peerView(c),outsideChat:outsideTaken(c),phase:alive&&busyElsewhere(c,g,work)?'busy':g.phase,catching:!!(alive&&work.catching),background:work.background,compacting:!!(g.manualCompact||g.compacting),compactingSince:(g.manualCompact||g.compacting)&&g.compactSince?new Date(g.compactSince).toISOString():null,compactPercent:(g.manualCompact||g.compacting)&&Number.isFinite(g.compactPercent)?g.compactPercent:null,connected:alive&&g.ready,tmux:g.tmux,sessionId:g.sessionId,pendingRotation:c.pendingRotation,checklists:c.checklists||[],avatar:c.avatar?'/api/conversations/'+c.id+'/avatar?v='+c.avatar.version:null,listGroup:c.listGroup||null,lastError:g.lastError||'',unread:unreadCount(c),toolPolicy:g.toolPolicy||'legacy',terminalPrompt:alive&&prompts.get(c.id)?.session===g.sessionId?(({key,title,body,options,selected,hint,since})=>({key,title,body,options,selected,hint,since}))(prompts.get(c.id)):null,permissions:permissions.pending(g),dormant:!!(g.dormant&&g.phase==='stopped'),...(full?{handoffSetting:handoffSetting(),subagents:c.subagents?subagentClean(c.subagents):null,subagentDefault:subagentDefault(),subagentsApply:subagentsApply(c),subagentPending:subagentPending(c),subagentWaiting:!!c.relaunchOnStart&&subagentPending(c),autoCompactOwn:autoCompactOwn(c),autoCompact:autoCompactOwn(c)?autoCompactValue(c.autoCompact.window):null,autoCompactDefault:autoCompactDefault(),autoCompactEffective:autoCompactSetting(c),autoCompactApply:autoCompactApply(c),autoCompactPending:autoCompactPending(c),autoCompactWaiting:!!c.relaunchOnStart&&autoCompactPending(c),memory:c.memory,...messageWindow(c,window),runs:c.runs.map(({token,seen,permissions,...x})=>x),usage:transcript.usage(stateRoot,c),progress:transcript.progress(stateRoot,c),waitingNow:alive&&ownerIsActiveAdmin(c.owner)?waitingInTerminal(c,g):[],terminalFiles:terminalFileAccess(c),contextUsage:c.mode==='claude'?contextUsage.view({dir:controlDir(c,g),alive,launchedAt:g.launchedAt,autoCompact:g.autoCompactEnv?.CLAUDE_CODE_AUTO_COMPACT_WINDOW}):null}:{})};
 }
 // callerRole is a separate argument, never read from the request body: the body
 // is client-controlled, and the model and effort tiers in agentProfile depend on it.
@@ -2119,6 +2119,12 @@ function inputLine(screen){
 // look is two tmux calls on the server's thread.
 const TERMINAL_WAIT_MS=3000;
 const terminalBusyUntil=new Map();
+// The pane's id and mode, then its screen, in one tmux call.
+function lookAtTerminal(g){
+ const out=execFileSync('tmux',['-L',tmuxSocket,'display-message','-p','-t',g.tmux,'#{pane_in_mode} #{pane_id} #{bracket_paste_flag}',';','capture-pane','-p','-t',g.tmux],{encoding:'utf8',timeout:2000});
+ const nl=out.indexOf('\n'),[mode,pane,bracketed]=out.slice(0,nl).trim().split(' ');
+ return {mode,pane,bracketed,screen:out.slice(nl+1)};
+}
 // {way:'type', pane} when the terminal can take the message now, {way:'wait'} when something
 // is in the way, {way:'channel'} when its screen is not one this knows.
 function terminalTakes(c,g){
@@ -2126,10 +2132,9 @@ function terminalTakes(c,g){
  if(prompts.get(c.id)||(terminalBusyUntil.get(c.id)||0)>Date.now())return {way:'wait'};
  const wait=()=>{terminalBusyUntil.set(c.id,Date.now()+TERMINAL_WAIT_MS);return {way:'wait'};};
  try{
-  // The pane's id and mode, then its screen, in one call. Without bracketed paste on (Claude
-  // Code turns it on), each line of a paste would be entered by itself: the channel then.
-  const out=execFileSync('tmux',['-L',tmuxSocket,'display-message','-p','-t',g.tmux,'#{pane_in_mode} #{pane_id} #{bracket_paste_flag}',';','capture-pane','-p','-t',g.tmux],{encoding:'utf8',timeout:2000});
-  const nl=out.indexOf('\n'),[mode,pane,bracketed]=out.slice(0,nl).trim().split(' '),screen=out.slice(nl+1);
+  // Without bracketed paste on (Claude Code turns it on), each line of a paste would be
+  // entered by itself: the channel then.
+  const {mode,pane,bracketed,screen}=lookAtTerminal(g);
   if(mode==='1')return wait();
   if(!/^%\d+$/.test(pane||'')||bracketed!=='1')return {way:'channel'};
   if(terminalPrompt.parse(screen))return wait();
@@ -2155,6 +2160,43 @@ function pasteIntoTerminal(c,pane,text){
   console.error(`pasting into ${c.id}: ${e.message}`);
   return false;
  }
+}
+// 立即送出 (send now): a message pasted into a busy agent's terminal waits in Claude
+// Code's queue until the step under way ends. Claude Code's own Ctrl+X Ctrl+S hands over all
+// that waits there at once: a command under way moves to the background and goes on, a reply
+// being written is cut off (tried on Claude Code 2.1.346), and so, by its documentation, is
+// anything else that cannot move to the background.
+// The messages it may be pressed for: pasted there, and by the transcript still in the queue.
+function waitingInTerminal(c,g){
+ if(c.mode!=='claude'||!g.tmux)return [];
+ const typed=c.messages.filter(m=>m.typed&&m.role==='user'&&m.delivery==='delivered'&&m.generation===c.generation);
+ if(!typed.length)return [];
+ const queued=transcript.waiting(stateRoot,c,true)?.queued;
+ return queued?typed.filter(m=>queued.has(m.id)).map(m=>m.id):[];
+}
+// The keys go only where Claude Code itself says they send now (another version, or keys bound
+// otherwise, shows another line), with nothing in the way: what stands in the input line would
+// be sent along. Were the queue taken up between the look and the keys, they find an empty
+// input line and do nothing.
+const SEND_NOW_HINT=/ctrl\+x ctrl\+s to send now/i;
+function sendNow(c){
+ const g=active(c);
+ if(!ownerIsActiveAdmin(c.owner))throw error('Admin only',403);
+ if(g.compacting||g.manualCompact)throw error('正在整理對話，請等它完成',409);
+ if(!transcript.waiting(stateRoot,c,true))throw catchingError();
+ if(!waitingInTerminal(c,g).length)throw error('這則訊息已經讀到了，不用再送',409);
+ if(prompts.get(c.id)||permissions.pending(g).length)throw error('Agent 正在等你選擇或核准，請先處理',409);
+ let seen;
+ try{seen=lookAtTerminal(g);}catch{throw error('無法立即送出，Claude 可能已離線，請重新連線',409);}
+ // An automatic compaction is on the screen before a heartbeat marks it (compactPending).
+ const words=seen.screen.replace(/\s+/g,' ');
+ if(COMPACT_DRAWN.test(words))throw error('正在整理對話，請等它完成',409);
+ if(terminalPrompt.parse(seen.screen))throw error('Agent 正在等你選擇或核准，請先處理',409);
+ if(seen.mode==='1'||inputLine(seen.screen)==='words')throw error('終端機裡有打到一半的字，或正在往回捲，請先處理',409);
+ if(!/^%\d+$/.test(seen.pane||'')||inputLine(seen.screen)!=='empty'||!SEND_NOW_HINT.test(words))throw error('現在沒辦法立即送出，這一步做完就會讀到',409);
+ try{execFileSync('tmux',['-L',tmuxSocket,'send-keys','-t',seen.pane,'C-x','C-s'],{timeout:2000,stdio:'ignore'});}
+ // No answer in time: tmux may still carry it out, as in pasteIntoTerminal.
+ catch(e){if(e.signal||e.code==='ETIMEDOUT'){console.error(`send now for ${c.id}: no answer from tmux`);return;}throw error('無法立即送出，Claude 可能已離線，請重新連線',409);}
 }
 const prompts=new Map(),promptGeneration=new Map(),capturing=new Set();
 // Starting a process holds the thread that starts it; on Windows that stalls every
@@ -3771,7 +3813,7 @@ setInterval(()=>{try{reviveSilentChannels();}catch(e){console.error('channel rev
 const DELIVERY_CHECK_MS=45_000,DELIVERY_CHECK_WITHIN_MS=30*60_000;
 const DELIVERY_RESENT='[CC Agent: this message was handed over once before and did not seem to reach you, so it goes again. If you already acted on it, do not do it twice.]\n\n';
 function unhand(c,g,m){
- m.delivery='queued';delete m.deliveredAt;delete m.transcriptMark;
+ m.delivery='queued';delete m.deliveredAt;delete m.transcriptMark;delete m.typed;
  // What went in front of it goes again: what bootstrap gives (a quiet start's first message), the
  // reminder to load it (a start-up turn that ended without the handshake).
  if(m.quietCheck){delete m.quietCheck;g.startupContextDue=true;}
@@ -4860,7 +4902,7 @@ try{reconcileGrants();}catch(e){console.error('granted reports:',e.message);}
 // attachments.thumbsDirectory, the next time the file list shows them.
 function dropOldThumbs(){for(const c of state.conversations){try{const old=path.join(attachments.directory(stateRoot,c),'thumbs');if(fs.lstatSync(old).isDirectory())fs.rmSync(old,{recursive:true,force:true});}catch{}}}
 try{dropOldThumbs();}catch(e){console.error('old stills:',e.message);}
-module.exports={pollLost,resendUnreceived,monitorSample,DELIVERY_CHECK_MS,uploadMaxMb,uploadMaxBytes,shellTabsOn,directLinkOn,ownerIsActiveAdmin,restartByOwner,processesGone,channelOff,CHANNEL_OFF_GAP_MS,conversationFiles,removeSentFile,withoutPaths,shells,TERMINAL_KEEP_DAYS,attachTerminalFile,terminalFileAccess,mirrorTerminal,followSessionModel,claudeLimits,diagnosticReports:diagnostics,pendingDiagnosticNotifications:()=>diagnostics.pending(),markDiagnosticsNotified:ids=>{diagnostics.markNotified(ids);},CHECKLIST_RETENTION_CHOICES,checklistRetentionDays,loginShutdown:signal=>claudeLogin.shutdown(signal),loginView:()=>claudeLogin.view(),loginStart:()=>claudeLogin.start(),loginCode:text=>claudeLogin.code(text),loginCancel,loginResend,loginFailed,loginProven,reviveSilentChannels,peerLinkDigest,peerExchange,peerKey,peerLink,peerConfig,peerWidens,setPeerConfig,peerDraft,peerView,relaunchMarked,tmuxSocket,subagentList,runLimitResumes,runWrapUps,setWrapUp,mentionsFor,commandInGroup,groupList,reorderGroups,groupFor,groupView,createGroup,updateGroup,removeGroup,updateGroupChecklist,sendToGroup,searchGroup,deliverGroups,chooseTerminalOption,updateChecklist:(c,data,by)=>{const r=checklists.apply(c,data,by);save(c);return r;},syncAllRelays,scopeSettled,syncRelays,chaseReplies,RELAY_WAIT_MS,scheduleCheckList,schedulesFor,addSchedule,approveSchedule,updateSchedule,removeSchedule,rejectSchedule,runSchedules,runScheduleNow,testSchedule,SCHEDULE_WAIT_MS,pendingScheduleNotifications,markScheduleNotified,searchMessages,runCommand,commandsFor,setThreshold,setSubagents,applyAgentSubagents,applySubagentDefault,subagentEnv,setAutoCompact,applyAgentAutoCompact,profileRestartNeeds,applyAgentRestart,applyAutoCompactDefault,autoCompactEnv,AUTO_COMPACT_PRESETS,listPreferences,setListPreferences,setAvatar,clearAvatar,avatarLocation,AVATAR_MAX_BYTES,clearFullAccessFor,pendingReportNotifications,markReportsNotified,markReportsQueuing,markReportsDelivered,archiveFor,setAccessFor,accessReports:()=>reports.list().map(reportView),accessReport:id=>{const r=reports.get(id);if(!r)throw error('找不到這張報告單',404);return reportView(r);},resolvedFolder,decideReport,grantFromReport,dismissNotNeeded,dismissFormerlySelfResolved,grantAccess,reconcile,reconnect,purgeOwner,sweepRetention,stopAgentsOf,bridgeActions:()=>[...BRIDGE_ACTIONS],archivedList,restoreArchived,keepArchived,purgeArchived,archiveRetentionDays,RETENTION_MAX_DAYS,UNSENT_ATTACHMENT_HOURS,STALE_MS,STARTUP_SLOW_MS,STARTUP_LIMIT_MS,messageTranscript,importHistory,interrupt,markViewing,markAllRead,isViewing,attachableFolders,MESSAGE_PAGE,updateProfile,reorder,pendingNotifications,getPreferences,setPreferences,decidePermission,confirmWorkspace,confirmChannel,compact,stateRoot,create,get,list,publicView,launch,stop,send,rotate,bridge,byToken,active,save,error};
+module.exports={pollLost,resendUnreceived,monitorSample,DELIVERY_CHECK_MS,uploadMaxMb,uploadMaxBytes,shellTabsOn,directLinkOn,ownerIsActiveAdmin,restartByOwner,processesGone,channelOff,CHANNEL_OFF_GAP_MS,conversationFiles,removeSentFile,withoutPaths,shells,TERMINAL_KEEP_DAYS,attachTerminalFile,terminalFileAccess,mirrorTerminal,followSessionModel,claudeLimits,diagnosticReports:diagnostics,pendingDiagnosticNotifications:()=>diagnostics.pending(),markDiagnosticsNotified:ids=>{diagnostics.markNotified(ids);},CHECKLIST_RETENTION_CHOICES,checklistRetentionDays,loginShutdown:signal=>claudeLogin.shutdown(signal),loginView:()=>claudeLogin.view(),loginStart:()=>claudeLogin.start(),loginCode:text=>claudeLogin.code(text),loginCancel,loginResend,loginFailed,loginProven,reviveSilentChannels,peerLinkDigest,peerExchange,peerKey,peerLink,peerConfig,peerWidens,setPeerConfig,peerDraft,peerView,relaunchMarked,tmuxSocket,subagentList,runLimitResumes,runWrapUps,setWrapUp,mentionsFor,commandInGroup,groupList,reorderGroups,groupFor,groupView,createGroup,updateGroup,removeGroup,updateGroupChecklist,sendToGroup,searchGroup,deliverGroups,chooseTerminalOption,updateChecklist:(c,data,by)=>{const r=checklists.apply(c,data,by);save(c);return r;},syncAllRelays,scopeSettled,syncRelays,chaseReplies,RELAY_WAIT_MS,scheduleCheckList,schedulesFor,addSchedule,approveSchedule,updateSchedule,removeSchedule,rejectSchedule,runSchedules,runScheduleNow,testSchedule,SCHEDULE_WAIT_MS,pendingScheduleNotifications,markScheduleNotified,searchMessages,runCommand,commandsFor,setThreshold,setSubagents,applyAgentSubagents,applySubagentDefault,subagentEnv,setAutoCompact,applyAgentAutoCompact,profileRestartNeeds,applyAgentRestart,applyAutoCompactDefault,autoCompactEnv,AUTO_COMPACT_PRESETS,listPreferences,setListPreferences,setAvatar,clearAvatar,avatarLocation,AVATAR_MAX_BYTES,clearFullAccessFor,pendingReportNotifications,markReportsNotified,markReportsQueuing,markReportsDelivered,archiveFor,setAccessFor,accessReports:()=>reports.list().map(reportView),accessReport:id=>{const r=reports.get(id);if(!r)throw error('找不到這張報告單',404);return reportView(r);},resolvedFolder,decideReport,grantFromReport,dismissNotNeeded,dismissFormerlySelfResolved,grantAccess,reconcile,reconnect,purgeOwner,sweepRetention,stopAgentsOf,bridgeActions:()=>[...BRIDGE_ACTIONS],archivedList,restoreArchived,keepArchived,purgeArchived,archiveRetentionDays,RETENTION_MAX_DAYS,UNSENT_ATTACHMENT_HOURS,STALE_MS,STARTUP_SLOW_MS,STARTUP_LIMIT_MS,messageTranscript,importHistory,interrupt,sendNow,markViewing,markAllRead,isViewing,attachableFolders,MESSAGE_PAGE,updateProfile,reorder,pendingNotifications,getPreferences,setPreferences,decidePermission,confirmWorkspace,confirmChannel,compact,stateRoot,create,get,list,publicView,launch,stop,send,rotate,bridge,byToken,active,save,error};
 
 // Account deletion checks the agents an account actually has running.
 module.exports.lifecycleInventory=async()=>({sources:[{provider:"claude",providerLabel:"Claude Code",ok:true}],schedules:state.conversations.filter(c=>!['stopped','error'].includes(active(c).phase)).map(c=>({id:c.id,ownerUserId:c.owner,provider:"claude",status:active(c).phase,running:active(c).phase==="busy"}))});
