@@ -51,7 +51,9 @@ function inlineScriptSources(page) {
     const pages = fs.readdirSync(DIST_DIR).filter((name) => name.endsWith('.html')).sort().map((name) => path.join(DIST_DIR, name));
     const stamp = pages.map((file) => `${file}:${fs.statSync(file).mtimeMs}`).join('|');
     if (stamp !== inlineScripts.stamp) {
-      const bodies = pages.flatMap((file) => [...fs.readFileSync(file, 'utf8').matchAll(/<script\b(?![^>]*\bsrc\s*=)[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]));
+      // A browser reads CRLF and a lone CR as LF before it hashes a script (HTML's input stream),
+      // and a Windows checkout writes the page with CRLF: hash what the browser will hash.
+      const bodies = pages.flatMap((file) => [...fs.readFileSync(file, 'utf8').matchAll(/<script\b(?![^>]*\bsrc\s*=)[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1].replace(/\r\n?/g, '\n')));
       const hashes = new Set(bodies.map((body) => `'sha256-${crypto.createHash('sha256').update(body).digest('base64')}'`));
       inlineScripts = { stamp, sources: [...hashes].join(' '), checked: now };
     }
