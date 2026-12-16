@@ -72,8 +72,9 @@ function parseConfig(text) {
   return out.filter((h) => !seen.has(h.alias) && seen.add(h.alias));
 }
 
-// One line of sftp's `ls -la`.
-const LS_RE = /^([bcdlps-][-rwxsStT]{9}[@+.]?)\s+(?:\d+|\?)\s+(\S+)\s+(\S+)\s+(\d+)\s+([A-Z][a-z]{2}\s+\d+\s+(?:\d{1,2}:\d{2}|\d{4}))\s(.+)$/;
+// One line of sftp's `ls -la`. Windows' OpenSSH shows the group's and others' bits as *, and no
+// owner or group: drwx****** 1 - - 0 Dec 16 01:23 .ssh.
+const LS_RE = /^([bcdlps-][-rwxsStT*]{9}[@+.]?)\s+(?:\d+|\?)\s+(\S+)\s+(\S+)\s+(\d+)\s+([A-Z][a-z]{2}\s+\d+\s+(?:\d{1,2}:\d{2}|\d{4}))\s(.+)$/;
 function parseLs(text) {
   const entries = [];
   for (const line of String(text || '').split('\n')) {
