@@ -8,7 +8,7 @@
     <f7-navbar large>
       <f7-nav-left><f7-link v-show="hosts.length > 1 || editMode || hiddenCount > 0" class="hosts-edit" :aria-label="ct('編輯主機清單')" @click="toggleEdit">{{ editMode ? 'Done' : 'Edit' }}</f7-link></f7-nav-left>
       <f7-nav-title sliding>{{ t('tabTerminal') }}</f7-nav-title>
-      <f7-nav-right><f7-link icon-only icon-f7="plus" class="host-add" :aria-label="ct('新增主機')" :title="ct('新增主機')" @click="openForm(null)" /></f7-nav-right>
+      <f7-nav-right><f7-link v-if="!unavailable" icon-only icon-f7="plus" class="host-add" :aria-label="ct('新增主機')" :title="ct('新增主機')" @click="openForm(null)" /></f7-nav-right>
       <f7-nav-title-large>{{ t('tabTerminal') }}</f7-nav-title-large>
     </f7-navbar>
     <div v-if="loaded && hosts.length" class="hosts-search-row">
@@ -112,6 +112,8 @@ import { sheetSwipe, guardSheet, closeAsking } from '../js/sheetSwipe.js';
 const vFocus = { mounted: (el) => el.focus() };
 const fmt = (text, vars) => ct(text).replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
 const hosts = ref([]), status = ref({}), loaded = ref(false), error = ref(''), query = ref('');
+// Windows has no Terminal tab (server/hostRoutes.js): no machine to add there either.
+const unavailable = ref(false);
 const layout = ref({ order: [], groups: [] });
 const editMode = ref(false), savingLayout = ref(false), renaming = ref(''), hiddenCount = ref(0);
 
@@ -150,7 +152,7 @@ function subtitle(h) {
 }
 
 async function load() {
-  try { const r = await api('/hosts'); if (r.available === false) { error.value = ct('Windows 不支援終端機頁'); loaded.value = true; return; } hosts.value = r.hosts || []; layout.value = r.layout || { order: [], groups: [] }; hiddenCount.value = r.hidden || 0; error.value = ''; loaded.value = true; }
+  try { const r = await api('/hosts'); if (r.available === false) { unavailable.value = true; error.value = ct('Windows 不支援終端機頁'); loaded.value = true; return; } hosts.value = r.hosts || []; layout.value = r.layout || { order: [], groups: [] }; hiddenCount.value = r.hidden || 0; error.value = ''; loaded.value = true; }
   catch (e) { error.value = hostMessage(e.message); return; }
   look();
 }
