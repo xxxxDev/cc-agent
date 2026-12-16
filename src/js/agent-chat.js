@@ -226,7 +226,10 @@ const newOpen=ref(false),infoOpen=ref(false),newTitle=ref(''),memoryDraft=ref(''
 const operations=ref({}),operationErrors=ref({});
 function activity(c){return agentActivity(c,operations.value[c?.id]);}
 const wakeDone=agentOperation.useWakeDone(()=>detail.value,()=>activity(detail.value));
-const agentLocked=computed(()=>(!!activity(detail.value)||wakeDone.value)&&!operationErrors.value[selected.value]);
+// A choice the terminal waits for (Claude Code's first Bypass Permissions warning, a trust
+// question) holds the start up until someone answers it: its card, shown to an
+// admin, stays usable. A member gets no card, so the shield stays for them.
+const agentLocked=computed(()=>(!!activity(detail.value)||wakeDone.value)&&!operationErrors.value[selected.value]&&!(detail.value?.terminalPrompt&&user.value?.role==='admin'));
 const agentOperationError=computed(()=>operationErrors.value[selected.value]||'');
 // The typing bubbles' lines come from js/conversationStatus.js, shared with the
 // split view's cells.
