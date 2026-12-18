@@ -69,6 +69,10 @@ function parse(screen){
 // mid-turn while the chat showed a tool still running. One option, Continue (Enter). Only
 // when that hint is the screen's last line under a rule: the same words in a tool's output
 // have the input box below them.
+// Notices CC Agent answers itself with Enter. The auto mode one comes back once a day and
+// Enter is the documented answer (Esc cancels the held action and it returns at once).
+// Only its fixed words count: the gateway address and the date in it change.
+const AUTO_CONTINUE=[/\bchanging auto mode to no longer charge for classifier requests\b/i];
 const NOTICE_HINT=/^\s*Enter to continue\s*·\s*Esc to cancel\s*$/i;
 function notice(lines,top,hint){
  let end=lines.length;while(end>0&&!lines[end-1].trim())end--;
@@ -80,7 +84,8 @@ function notice(lines,top,hint){
  const indent=Math.min(...rest.filter(l=>l.trim()).map(l=>l.match(/^ */)[0].length),99);
  const body=rest.map(l=>l.slice(Math.min(indent,l.match(/^ */)[0].length))).join('\n').trim();
  const key=crypto.createHash('sha256').update('notice\n'+text).digest('hex').slice(0,24);
- return {key,title:title.trim().slice(0,200),body:body.slice(0,2000),options:[{label:'Continue'}],selected:0,hint:lines[hint].trim().slice(0,120),notice:true};
+ const flat=text.replace(/\s+/g,' ');
+ return {...(AUTO_CONTINUE.some(r=>r.test(flat))?{autoContinue:true}:{}),key,title:title.trim().slice(0,200),body:body.slice(0,2000),options:[{label:'Continue'}],selected:0,hint:lines[hint].trim().slice(0,120),notice:true};
 }
 
 // The keys that move from the selected option to the chosen one and confirm it.

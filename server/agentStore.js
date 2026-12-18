@@ -2211,8 +2211,19 @@ function syncTerminalPrompt(c){
   if(active(c)!==g||g.token!==token||g.sessionId!==session||g.tmux!==target||(g.phase==='stopped'||g.phase==='error')||(promptGeneration.get(c.id)||0)!==generation)return;
   let prompt=null;
   if(screen!==null){try{prompt=terminalPrompt.parse(screen);}catch{}}
+  if(prompt?.autoContinue){continueNotice(c,g,prompt);return;}
   takeTerminalPrompt(c,g,prompt);
  }).catch(()=>{}).finally(()=>capturing.delete(c.id));
+}
+// A notice CC Agent answers itself (terminalPrompt AUTO_CONTINUE): Enter, once for what is on
+// the screen now, kept in the monitor log. No card and no push.
+const noticeAt=new Map();
+function continueNotice(c,g,prompt){
+ // Once per notice in a while: a screen read before the Enter landed shows it again.
+ const was=noticeAt.get(c.id);if(was?.key===prompt.key&&Date.now()-was.at<15000)return;noticeAt.set(c.id,{key:prompt.key,at:Date.now()});
+ promptGeneration.set(c.id,(promptGeneration.get(c.id)||0)+1);prompts.delete(c.id);
+ try{execFileSync('tmux',['-L',tmuxSocket,'send-keys','-t',g.tmux,'Enter'],{timeout:2000});monitor.event('notice-continued',c,g,{title:prompt.title});}
+ catch(e){console.error(`notice for ${c.id}: ${e.message}`);}
 }
 function takeTerminalPrompt(c,g,prompt){
  if(prompt&&prompt.options.length<2&&!prompt.notice)prompt=null;
