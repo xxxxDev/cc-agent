@@ -4461,12 +4461,18 @@ function armLimitResume(c,g,data={}){
 // paused, or the session changes.
 const ERROR_RESUME_MAX=2,ERROR_RESUME_TEXT={en:'The last turn was cut off by a passing Claude server error; it is not finished. Please continue the work that was interrupted.','zh-TW':'上一輪因 Claude 伺服器暫時出錯而中斷，不是做完了。請接著完成中斷前的工作。'};
 const STREAM_CUT='stream disconnected before completion',UPSTREAM_429='API Error: Request rejected (429)';
+// Claude Code's own words for a reply cut off part way ("API Error: Connection lost mid-response. The
+// response above may be incomplete.", which Claude Code does not continue by itself). Its kind is
+// server_error in every one seen so far, which the list already takes; this covers the words under
+// any kind but a limit, a login, billing or a bad request.
+const MID_RESPONSE_CUT='mid-response. The response above may be incomplete.',NOT_PASSING=new Set(['rate_limit','authentication_failed','billing_error','invalid_request','max_output_tokens']);
 const OVERLOADED_SAID=['This model is currently experiencing high demand.','Our servers are currently overloaded.'];
 function retryableError(data={}){
  const kind=String(data.error||''),said=typeof data.last_assistant_message==='string'?data.last_assistant_message:'';
  if(kind==='server_error')return {kind,delay:5000};
  if(kind==='overloaded'||kind==='overloaded_error')return {kind:'overloaded',delay:15000};
  if(kind==='unknown'&&said.includes(STREAM_CUT))return {kind:'stream',delay:5000};
+ if(!NOT_PASSING.has(kind)&&said.startsWith('API Error:')&&said.includes(MID_RESPONSE_CUT))return {kind:'stream',delay:5000};
  if(kind==='unknown'&&said.startsWith('API Error:')&&OVERLOADED_SAID.some(x=>said.includes(x)))return {kind:'overloaded',delay:15000};
  // A 429 from upstream, not Claude's own usage limit, whose resume waits for its reset.
  if(kind==='rate_limit'&&said.includes(UPSTREAM_429))return {kind:'rate',delay:30000};
