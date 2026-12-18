@@ -2215,7 +2215,7 @@ function syncTerminalPrompt(c){
  }).catch(()=>{}).finally(()=>capturing.delete(c.id));
 }
 function takeTerminalPrompt(c,g,prompt){
- if(prompt&&prompt.options.length<2)prompt=null;
+ if(prompt&&prompt.options.length<2&&!prompt.notice)prompt=null;
  const old=prompts.get(c.id);
  if(!prompt||old?.session!==g.sessionId&&old){prompts.delete(c.id);}
  if(!prompt)return;

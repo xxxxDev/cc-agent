@@ -33,7 +33,7 @@ function parse(screen){
  }
  const block=lines.slice(top+1,hint).filter(l=>!RULE.test(l));
  const at=block.findIndex(l=>l.trimStart().startsWith(POINTER+' '));
- if(at<0)return null;
+ if(at<0)return notice(lines,top,hint);
  const column=block[at].indexOf(POINTER)+2;
  const isOption=l=>l.length>column&&/^\s*$/.test(l.slice(0,column))&&l[column]!==' ';
  let first=at,last=at;
@@ -62,6 +62,25 @@ function parse(screen){
  // in, a choice made from the chat was refused as for another menu.
  const key=crypto.createHash('sha256').update(text.replace(/(\bwill\s+automatically\s+\w+\s+this\s+request\s+in\s+)(\d{1,3}:\d{2}|\d{1,3}s)\b/gi,'$1#')+'\n'+options.map(o=>o.label).join('\n')).digest('hex').slice(0,24);
  return {key,title:title.trim().slice(0,200),body:body.slice(0,2000),options:options.map(o=>({label:o.label.slice(0,200),...(o.detail?{detail:o.detail.slice(0,300)}:{})})),selected,hint:hintText.slice(0,120)};
+}
+
+// A notice with no choices, only "enter to continue · esc to cancel" under it, as Claude
+// Code's announcement on auto mode for sessions through a gateway: the agent waited on it
+// mid-turn while the chat showed a tool still running. One option, Continue (Enter). Only
+// when that hint is the screen's last line under a rule: the same words in a tool's output
+// have the input box below them.
+const NOTICE_HINT=/^\s*Enter to continue\s*·\s*Esc to cancel\s*$/i;
+function notice(lines,top,hint){
+ let end=lines.length;while(end>0&&!lines[end-1].trim())end--;
+ if(top<0||hint!==end-1||!NOTICE_HINT.test(lines[hint]))return null;
+ const block=lines.slice(top+1,hint).map(l=>l.trimEnd());
+ const text=block.join('\n').replace(/^\n+|\n+$/g,'').replace(/\n{3,}/g,'\n\n');
+ if(!text.trim())return null;
+ const [title='',...rest]=text.split('\n');
+ const indent=Math.min(...rest.filter(l=>l.trim()).map(l=>l.match(/^ */)[0].length),99);
+ const body=rest.map(l=>l.slice(Math.min(indent,l.match(/^ */)[0].length))).join('\n').trim();
+ const key=crypto.createHash('sha256').update('notice\n'+text).digest('hex').slice(0,24);
+ return {key,title:title.trim().slice(0,200),body:body.slice(0,2000),options:[{label:'Continue'}],selected:0,hint:lines[hint].trim().slice(0,120),notice:true};
 }
 
 // The keys that move from the selected option to the chosen one and confirm it.
