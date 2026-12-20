@@ -4824,6 +4824,11 @@ function runSchedules({now=Date.now(),ownerActive,only}={}){
   const g=reconcile(c,{fresh:true})&&active(c);
   if(takesMessages(c,g)){deliverSchedule(x,c,at);continue;}
   const down=['stopped','error'].includes(g.phase);
+  // "Skip this run" holds for a feed's, a script's or a check's result too, as for a plain message:
+  // skipped, nothing kept to send later, the entries or key not counted as
+  // handed over, so the next run looks at them again. Not for the owner's "run now", nor an agent
+  // asleep that wakes by itself.
+  if(down&&x.whenPaused==='skip'&&!x.pendingRun.manual&&!x.pendingRun.launched&&!(g.dormant&&!c.pausedByOwner&&!c.pausedForUpdate)){scheduleEnd(x,at,'skipped','Agent 沒有在執行');continue;}
   const starts=x.pendingRun.manual||(x.whenPaused==='start'&&!c.pausedByOwner)||(g.dormant&&!c.pausedByOwner&&!c.pausedForUpdate);
   if(down&&starts&&!x.pendingRun.launched){
    // Asked again right before the start, from the accounts NeDB holds in memory: the
