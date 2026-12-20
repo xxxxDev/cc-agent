@@ -324,11 +324,15 @@ function composerKeydown(event){
 }
 async function send(){
  if(!canSend.value)return;
- const id=props.conversationId,text=draft.value,items=[...files.value];
+ // What this send is for is fixed before its first wait: the names
+ // picked and the quote too, not read again after an upload.
+ const id=props.conversationId,text=draft.value,items=[...files.value],quote=replyDraft.value,mentionIds=mention.current.value.map(m=>m.id);
+ sending.value=true;
  // A draft naming one of Claude Code's own commands runs in the agent's terminal,
  // which opens to show what it printed.
- if(!items.length&&isAdmin.value&&detail.value?.mode==='claude'&&await slash.resolveTerminal(text)){
-  sending.value=true;
+ let command=null;
+ if(!items.length&&isAdmin.value&&detail.value?.mode==='claude'){try{command=await slash.resolveTerminal(text);}catch{command=null;}if(command==='stale'||props.conversationId!==id){sending.value=false;return;}}
+ if(command){
   try{
    const ran=await api(`/conversations/${id}/command`,{method:'POST',body:JSON.stringify({command:text.trim()})});
    if(draft.value===text)draft.value='';
@@ -338,10 +342,10 @@ async function send(){
   finally{sending.value=false;}
   return;
  }
- const requestId=attachmentDrafts.requestId(id,text,items),quote=replyDraft.value;sending.value=true;attachmentDrafts.begin(id);
+ const requestId=attachmentDrafts.requestId(id,text,items);attachmentDrafts.begin(id);
  try{
   const attachmentIds=await attachmentDrafts.upload(id,items);
-  await api(`/conversations/${id}/messages`,{method:'POST',body:JSON.stringify({text,requestId,attachmentIds,mentions:mention.current.value.map(m=>m.id),...(quote?{replyTo:quote.id}:{})})});
+  await api(`/conversations/${id}/messages`,{method:'POST',body:JSON.stringify({text,requestId,attachmentIds,mentions:mentionIds,...(quote?{replyTo:quote.id}:{})})});
   attachmentDrafts.sent(id,items);
   if(replyDraft.value===quote)replyDraft.value=null;if(replyDrafts.get(id)===quote)replyDrafts.delete(id);
   if(draft.value===text)draft.value='';

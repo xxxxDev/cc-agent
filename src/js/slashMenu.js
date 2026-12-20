@@ -11,7 +11,7 @@ const FRESH_MS = 60000;
 // caret: where the caret goes after a pick; a group chat has its own composer.
 export function useSlashMenu({draft, conversationId, caret = caretToEnd}) {
   const commands = ref({terminal: [], skills: [], lists: {}});
-  let loadedFor = null, loadedAt = 0, loading = null;
+  let loadedFor = null, loadedAt = 0, loading = null, loadingFor = null;
   // Esc closes the menu for the draft as it stands; typing reopens it.
   const dismissed = ref(null);
   const query = computed(() => { const m = /^\/([^\s]*)$/.exec(draft.value || ''); return m ? m[1].toLowerCase() : null; });
@@ -67,11 +67,14 @@ export function useSlashMenu({draft, conversationId, caret = caretToEnd}) {
     // An empty skill list is not kept: a new agent's Claude Code may not have named its
     // skills yet, and the next "/" should ask again.
     if (!force && loadedFor === id && Date.now() - loadedAt < FRESH_MS && commands.value.skills.length) return;
-    if (loading) return loading;
-    loading = api('/conversations/' + id + '/commands').then(r => {
+    // A list still on its way for another conversation is not this one's: it is asked afresh.
+    if (loading && loadingFor === id) return loading;
+    loadingFor = id;
+    const asked = api('/conversations/' + id + '/commands').then(r => {
       if (conversationId.value === id) { commands.value = {terminal: r.terminal || [], skills: r.skills || [], lists: r.lists || {}}; loadedFor = id; loadedAt = Date.now(); }
-    }).catch(() => {}).finally(() => { loading = null; });
-    return loading;
+    }).catch(() => {}).finally(() => { if (loading === asked) { loading = null; loadingFor = null; } });
+    loading = asked;
+    return asked;
   }
   watch(query, q => { if (q !== null) load(); });
   watch(conversationId, () => { commands.value = {terminal: [], skills: [], lists: {}}; loadedFor = null; dismissed.value = null; });
@@ -82,10 +85,18 @@ export function useSlashMenu({draft, conversationId, caret = caretToEnd}) {
     const m = /^\/([a-z][a-z0-9-]*)(?:\s|$)/.exec(String(text || '').trim());
     return m ? commands.value.terminal.find(c => c.name === m[1] || (c.aliases || []).includes(m[1])) || null : null;
   }
-  // A draft that might be one is checked against a fresh list before it is sent.
+  // A draft that might be one is checked against a fresh list before it is sent. 'stale' when
+  // another conversation took this one's place meanwhile: the list read is no longer the one the
+  // draft was written for, so the caller sends nothing rather than a message somewhere else.
   async function resolveTerminal(text) {
     if (!/^\/[a-z]/.test(String(text || '').trim())) return null;
-    await load();
+    const id = conversationId.value;
+    // Away and back again while the list was on its way (A, B, A): it was dropped for B, so this
+    // one's is asked for once more rather than the draft taken for a message.
+    for (let tries = 0; tries < 2 && loadedFor !== id; tries++) {
+      await load();
+      if (conversationId.value !== id) return 'stale';
+    }
     return terminalCommand(text);
   }
 

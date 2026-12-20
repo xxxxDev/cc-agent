@@ -1038,7 +1038,20 @@ async function runSlashCommand(id,text){
  busy.value=false;
 }
 function composerKeydown(e){if(slash.onKeydown(e,send))return;if(mention.onKeydown(e,mentionCaret))return;if(e.key==='Enter'&&!e.shiftKey&&!e.altKey&&!e.ctrlKey&&!e.metaKey)enterSend(e);}
-async function send(){if(!canSend.value)return;if(!files.value.length&&user.value?.role==='admin'&&detail.value?.mode==='claude'&&await slash.resolveTerminal(draft.value))return runSlashCommand(selected.value,draft.value);const id=selected.value,text=draft.value,items=[...files.value],requestId=attachmentDrafts.requestId(id,text,items),quote=replyDraft.value;busy.value=true;attachmentDrafts.begin(id);await attempt(async()=>{const attachmentIds=await attachmentDrafts.upload(id,items);await api('/conversations/'+id+'/messages',{method:'POST',body:JSON.stringify({text,requestId,attachmentIds,mentions:mention.current.value.map(m=>m.id),...(quote?{replyTo:quote.id}:{})})});attachmentDrafts.sent(id,items);if(replyDraft.value===quote)replyDraft.value=null;if(replyDrafts.get(id)===quote)replyDrafts.delete(id);if(drafts.get(id)===text)drafts.delete(id);if(selected.value===id&&draft.value===text)draft.value='';if(detail.value?.hasNewer)await toLatest();else{await refresh();await bottom();}});attachmentDrafts.end(id);busy.value=false;}
+// What a send is for is fixed before its first wait: the command list or an upload on its way
+// while the reader moves to another agent must not send this draft there, that one's here, or
+// another chat's names or quote with it. Moved away before the command
+// list answered, nothing is sent and the draft stays where it was written.
+async function send(){
+ if(!canSend.value)return;
+ const id=selected.value,text=draft.value,items=[...files.value],quote=replyDraft.value,mentionIds=mention.current.value.map(m=>m.id),owner=user.value?.id;
+ busy.value=true;
+ if(!items.length&&user.value?.role==='admin'&&detail.value?.mode==='claude'){
+  let command=null;try{command=await slash.resolveTerminal(text);}catch{command=null;}
+  if(command==='stale'||selected.value!==id||user.value?.id!==owner){busy.value=false;return;}
+  if(command){busy.value=false;return runSlashCommand(id,text);}
+ }
+ const requestId=attachmentDrafts.requestId(id,text,items);attachmentDrafts.begin(id);await attempt(async()=>{const attachmentIds=await attachmentDrafts.upload(id,items);await api('/conversations/'+id+'/messages',{method:'POST',body:JSON.stringify({text,requestId,attachmentIds,mentions:mentionIds,...(quote?{replyTo:quote.id}:{})})});attachmentDrafts.sent(id,items);if(replyDraft.value===quote)replyDraft.value=null;if(replyDrafts.get(id)===quote)replyDrafts.delete(id);if(drafts.get(id)===text)drafts.delete(id);if(selected.value===id&&draft.value===text)draft.value='';if(detail.value?.hasNewer)await toLatest();else{await refresh();await bottom();}});attachmentDrafts.end(id);busy.value=false;}
 
 function enterSend(e){if(!shouldSendOnEnter(e,f7.device))return;e.preventDefault();send();}
 async function action(name,body={}){
