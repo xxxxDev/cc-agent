@@ -268,7 +268,18 @@ function create(stateRoot, { now = () => new Date() } = {}) {
       s.prompt = s.prompt || '';
     }
     // Another feed starts over: what the old one had seen means nothing to it.
-    if (s.feed?.url !== feedBefore) { delete s.feedSeen; delete s.feedTitle; }
+    // Another feed starts over: what the old one had seen means nothing to it, nor the key of what
+    // it last handed over (the same id may be another entry there). feedGen counts the changes, so
+    // a read of the old feed still under way, or its result waiting for the agent, is not taken for
+    // the new one's (agentStore runScriptStage), even when the address comes back to the old one.
+    if (s.feed?.url !== feedBefore) {
+      delete s.feedSeen; delete s.feedTitle;
+      if (feedBefore !== undefined) {
+        delete s.lastKey;
+        s.feedGen = (s.feedGen || 0) + 1;
+        if (s.pendingRun && !s.pendingRun.scriptRunning) { const { text, key, feedSeen, feedUrl, feedGen, waited, ...rest } = s.pendingRun; s.pendingRun = rest; }
+      }
+    }
     if (input.enabled !== undefined) {
       s.status = input.enabled ? 'active' : 'off';
       // A script already running finishes; its run is not orphaned into a second one.

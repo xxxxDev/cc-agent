@@ -188,7 +188,8 @@ async function check(url, seen) {
   const feed = parse(await download(url));
   const known = new Set(seen || []), once = new Set();
   const unseen = feed.items.filter((i) => !known.has(i.id) && !once.has(i.id) && once.add(i.id));
-  const fresh = seen ? unseen.slice(0, MAX_NEW) : feed.items.slice(0, FIRST_RUN);
+  // The first run too takes ids once: an entry listed twice is one entry.
+  const fresh = unseen.slice(0, seen ? MAX_NEW : FIRST_RUN);
   const feedIds = feed.items.map((i) => i.id);
   return { title: feed.title, items: fresh, total: feed.items.length, feedIds, firstRun: !seen, seen: seenAfter(seen, fresh, feedIds) };
 }

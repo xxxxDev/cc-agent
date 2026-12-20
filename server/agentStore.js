@@ -4758,8 +4758,16 @@ function scheduleEnd(x,at,outcome,detail,{messageId=null,manual=!!x.pendingRun?.
  const quietEnd=tell?require('./schedules').afterQuiet(x.quiet):null;
  scheduleRun(x,{...extra,pendingRun:undefined,lastRun:run,runs:[run,...(x.runs||[])].slice(0,SCHEDULE_RUNS_KEPT),failures,...(tell?{failurePending:true,failureAfter:quietEnd?quietEnd.toISOString():undefined}:{})});
 }
+// A feed's result kept for its agent belongs to the feed it was read from. One read from another
+// feed (switched since, and kept through the switch by an earlier version) is dropped, with its
+// entries and key, and the feed is read again before anything of it is sent or counted. A result
+// that does not say which feed it came from (kept by a version before that was recorded) cannot
+// be shown to be this feed's, so it is read again too: a feed read twice costs nothing, an old
+// feed's entries sent under the new one's instruction cannot be taken back.
+const feedResultStale=x=>!!(x.feed&&x.pendingRun?.text&&!x.pendingRun.scriptRunning&&(x.pendingRun.feedUrl!==x.feed.url||(x.pendingRun.feedGen!==undefined&&x.pendingRun.feedGen!==(x.feedGen||0))));
 function deliverSchedule(x,c,at){
- try{const m=send(c,x.pendingRun.text||x.prompt,'schedule-'+x.id+'-'+x.pendingRun.due,[],{schedule:{id:x.id,name:x.name}});scheduleEnd(x,at,'sent','',{messageId:m.id,extra:{...(x.pendingRun.key!==undefined?{lastKey:x.pendingRun.key}:{}),...(x.pendingRun.feedSeen&&x.pendingRun.feedUrl===x.feed?.url?{feedSeen:x.pendingRun.feedSeen}:{})}});}
+ if(feedResultStale(x)){scheduleRun(x,{pendingRun:freshFeedRun(x.pendingRun)});return;}
+ try{const m=send(c,x.pendingRun.text||x.prompt,'schedule-'+x.id+'-'+x.pendingRun.due,[],{schedule:{id:x.id,name:x.name}});scheduleEnd(x,at,'sent','',{messageId:m.id,extra:{...(x.pendingRun.key!==undefined?{lastKey:x.pendingRun.key}:{}),...(x.pendingRun.feedSeen&&x.pendingRun.feedUrl===x.feed?.url&&(x.pendingRun.feedGen||0)===(x.feedGen||0)?{feedSeen:x.pendingRun.feedSeen}:{})}});}
  catch(e){scheduleEnd(x,at,'failed',e.message);}
 }
 // The owner's "run now": one run outside the schedule, even while it is switched
@@ -4840,6 +4848,7 @@ function runSchedules({now=Date.now(),ownerActive,only}={}){
   if(!ownerActive(c.owner)){scheduleEnd(x,at,'skipped','擁有者帳號已停用');continue;}
   // A background script runs first, whatever the agent is doing; only a result it
   // is to handle goes on to the agent.
+  if(feedResultStale(x)){scheduleRun(x,{pendingRun:freshFeedRun(x.pendingRun)});x=scheduleStore.get(x.id);if(!x)continue;}
   if((x.script||x.check||x.feed)&&!x.pendingRun.text){runScriptStage(x,now);continue;}
   // Asked afresh, not from the cached check: a run is sent, or the agent started, on it.
   const g=reconcile(c,{fresh:true})&&active(c);
@@ -4873,6 +4882,8 @@ function runSchedules({now=Date.now(),ownerActive,only}={}){
 // Background scripts: at most this many at once across all schedules; the rest
 // wait for the next tick.
 const SCRIPT_CONCURRENCY=2;let scriptsRunning=0,lastOwnerActive=null;
+// A run's feed result taken back, the run kept: it reads its feed again.
+const freshFeedRun=pr=>{const {scriptRunning,text,key,feedSeen,feedUrl,feedGen,waited,...rest}=pr;return rest;};
 function runScriptStage(x,now){
  const pr=x.pendingRun,at=new Date(now).toISOString();
  const limit=x.feed?60:x.check?(scheduleChecks.get(x.check)?.timeoutSeconds||600):x.script.timeoutSeconds;
@@ -4882,15 +4893,24 @@ function runScriptStage(x,now){
  if(x.feed){
   scheduleRun(x,{pendingRun:{...pr,scriptRunning:at}});
   scriptsRunning++;const token=pr.since;
-  const url=x.feed.url;
+  const url=x.feed.url,gen=x.feedGen||0;
   require('./feeds').check(url,x.feedSeen)
    .then(r=>{r=feedThatFits(r,x);return {ok:true,json:feedResult(r),seen:r.seen,title:r.title};},e=>({ok:false,error:e.message}))
    .then(r=>{
     // What was read counts as seen once it reaches the agent (deliverSchedule), so a
     // run the agent never took sends it again; and only for the feed that was read.
     const now=scheduleStore.get(x.id);
+    // The feed was changed while this one was read (to another, or away and back: feedGen counts
+    // each change): what it read is of the old feed, under the new one's instruction, and is
+    // dropped. The run reads the feed it has now, at the next pass.
+    if(now?.pendingRun?.since===token&&(now.feedGen||0)!==gen){
+     scheduleStore.patch(x.id,{pendingRun:freshFeedRun(now.pendingRun)});
+     // Read again at once, once this read has let go of its slot.
+     setTimeout(()=>{if(lastOwnerActive)try{runSchedules({ownerActive:lastOwnerActive,only:x.id});}catch(e){console.error('schedule '+x.id+':',e.message);}},0);
+     return;
+    }
     if(r.ok&&now?.pendingRun?.since===token&&now.feed?.url===url){
-     if(r.json.new)scheduleStore.patch(x.id,{feedTitle:r.title||now.feedTitle,pendingRun:{...now.pendingRun,feedSeen:r.seen,feedUrl:url}});
+     if(r.json.new)scheduleStore.patch(x.id,{feedTitle:r.title||now.feedTitle,pendingRun:{...now.pendingRun,feedSeen:r.seen,feedUrl:url,feedGen:gen}});
      else scheduleStore.patch(x.id,{feedTitle:r.title||now.feedTitle,feedSeen:r.seen});
     }
     return scriptDone(x.id,token,r);
@@ -4928,11 +4948,22 @@ function runScriptStage(x,now){
 // the next run instead, and not counted as seen.
 const FEED_TEXT_MAX=12000;
 const feedItemLines=(items,w)=>items.map((i,n)=>`${n+1}. ${i.title||w.untitled}${i.date?w.date(i.date):''}\n   ${i.link||''}${i.summary?'\n   '+i.summary:''}`).join('\n').replace(/```/g,'` ` `');
+// The message a run's entries go in, as the agent gets it: the instruction, the label, the source and
+// the entries, in the owner's language.
+function feedText(x,title,items){
+ const w=FEED_WORDS[ownerLanguage(x.owner)];
+ const feedName=String(title||'').replace(/```/g,'` ` `').slice(0,200);
+ return (x.prompt||w.instruction)+'\n\n'+w.label(x.name)+'\n```\n'+(feedName?w.source+feedName+'\n\n':'')+feedItemLines(items,w)+'\n```';
+}
+// What fits is measured on that whole message, against what a message may hold (MESSAGE_MAX), as
+// well as the entries' own part (FEED_TEXT_MAX). One entry always fits: the reader caps each of its
+// parts (feeds.js parse) and the instruction is at most 4000.
+const MESSAGE_MAX=16000;
+const feedFits=(x,title,items)=>feedItemLines(items,FEED_WORDS[ownerLanguage(x.owner)]).length<=FEED_TEXT_MAX&&feedText(x,title,items).length<=MESSAGE_MAX;
 function feedThatFits(r,x){
  if(r.items.length<2)return r;
- const w=FEED_WORDS[ownerLanguage(x.owner)];
  let n=r.items.length;
- while(n>1&&feedItemLines(r.items.slice(0,n),w).length>FEED_TEXT_MAX)n--;
+ while(n>1&&!feedFits(x,r.title,r.items.slice(0,n)))n--;
  if(n===r.items.length)return r;
  const items=r.items.slice(0,n);
  return {...r,items,seen:r.firstRun?r.seen:require('./feeds').seenAfter(x.feedSeen,items,r.feedIds||[])};
@@ -4967,10 +4998,7 @@ function handleScriptJson(x,at,j){
  const summary=(plain(j.summary)||'').trim().slice(0,500);
  if(j.new!==true||(key!==null&&key===x.lastKey)){scheduleEnd(x,at,'nothing',summary||(j.new===true?'與上次相同':'沒有新結果'));return;}
  if(x.feed&&Array.isArray(j.items)){
-  const w=FEED_WORDS[ownerLanguage(x.owner)];
-  const items=feedItemLines(j.items,w);
-  const feedName=String(j.title||'').replace(/```/g,'` ` `').slice(0,200);
-  const text=(x.prompt||w.instruction)+'\n\n'+w.label(x.name)+'\n```\n'+(feedName?w.source+feedName+'\n\n':'')+items.slice(0,FEED_TEXT_MAX)+'\n```';
+  const text=feedText(x,j.title,j.items);
   scheduleRun(x,{pendingRun:{...x.pendingRun,scriptRunning:undefined,text,key}});
   if(lastOwnerActive)try{runSchedules({ownerActive:lastOwnerActive,only:id});}catch(e){console.error('schedule '+id+':',e.message);}
   return;
