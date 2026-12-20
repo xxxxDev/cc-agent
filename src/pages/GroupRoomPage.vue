@@ -63,14 +63,14 @@
  </f7-page>
 </template>
 <script setup>
-import {ref,computed,watch,nextTick,onMounted,onBeforeUnmount,inject,Teleport} from 'vue';
+import {ref,reactive,computed,watch,nextTick,onMounted,onBeforeUnmount,inject,Teleport} from 'vue';
 import {f7} from 'framework7-vue';
 import {ct,listJoin} from '../js/agent-i18n.js';
 import {defaultAvatar} from '../js/avatarShape.js';
 import {activeTab} from '../js/tab-session.js';
 import {shouldSendOnEnter} from '../js/chatKeyboard.js';
 import {useMentionMenu,caretToEnd} from '../js/mentionMenu.js';
-import {room,viewingGroup,loadRoom,sendToGroup,changeGroupChecklist,searchGroup,commandInGroup} from '../js/groups.js';
+import {room,viewingGroup,loadRoom,sendToGroup,newGroupRequestId,changeGroupChecklist,searchGroup,commandInGroup} from '../js/groups.js';
 import {useSlashMenu} from '../js/slashMenu.js';
 import {sheetSwipe} from '../js/sheetSwipe.js';
 import SlashMenu from '../components/SlashMenu.vue';
@@ -94,7 +94,7 @@ const id=ref(props.f7route?.query?.id);
 const w=inject('workspace');
 const toGroups=()=>w.toGroups();
 const isAdmin=computed(()=>w.user.value?.role==='admin');
-const olderBusy=ref(false),scroll=ref(null),draft=ref(''),error=ref(''),sending=ref(false),previewFile=ref(null),foundId=ref(null),searchText=ref('');
+const olderBusy=ref(false),scroll=ref(null),draft=ref(''),error=ref(''),previewFile=ref(null),foundId=ref(null),searchText=ref('');
 const panel=ref(null),settingsOpen=ref(false);
 // Replying to a message of the room, as in an agent's chat:
 // the button beside copy, a swipe or the long-press menu; the line over the box until sent.
@@ -121,11 +121,24 @@ const bubbles=computed(()=>(room.value?.id===id.value?room.value.messages:[]).ma
  return {...m,speaker:{label:titleOf(m.agentId,m.agentTitle)+(m.agentId===room.value.lead?' · '+ct('主負責'):''),avatar}};
 }));
 const working=computed(()=>{const busy=(room.value?.members||[]).filter(m=>m.busy).map(m=>m.title);return busy.length?listJoin(busy)+' '+ct('正在處理'):'';});
-const canSend=computed(()=>!!draft.value.trim()&&!sending.value);
+// Rooms with a send on its way: another room's composer stays free meanwhile.
+const sendingRooms=reactive(new Set());
+const canSend=computed(()=>!!draft.value.trim()&&!sendingRooms.has(id.value));
+// Each room's draft has an edit count. A send remembers the one it was made from, and its answer
+// clears the draft only if nothing was written since, here or in the room's kept draft:
+// typing on, or another room shown, keeps what is there now.
+let editSeq=0,restoring=false;
+const editOf=ref(0);
+watch([draft,()=>replyDraft.value],()=>{if(!restoring)editOf.value=++editSeq;},{flush:'sync'});
+function setDraft(text,reply,edit){restoring=true;draft.value=text;replyDraft.value=reply;restoring=false;editOf.value=edit??++editSeq;}
 // "@" offers the members, the lead first; the other agents are shown greyed out.
-const mention=useMentionMenu({draft,agents:computed(()=>{
+// The picks are kept for each room (scope), as its draft is: back in a room, the member picked
+// there is still the one its draft names.
+const mention=useMentionMenu({draft,scope:id,agents:computed(()=>{
  const members=room.value?.members||[];
- const inRoom=[...members].sort((a,b)=>(b.id===room.value.lead)-(a.id===room.value.lead)).map(m=>({...m,note:m.id===room.value.lead?ct('主負責'):ct('成員')}));
+ // Two members of one name are told apart in the menu by the start of their ids.
+ const shared=t=>members.filter(m=>m.title===t).length>1;
+ const inRoom=[...members].sort((a,b)=>(b.id===room.value.lead)-(a.id===room.value.lead)).map(m=>({...m,note:(m.id===room.value.lead?ct('主負責'):ct('成員'))+(shared(m.title)?' · '+m.id.slice(0,6):'')}));
  const others=(w.conversations.value||[]).filter(c=>!members.some(m=>m.id===c.id)).map(c=>({id:c.id,title:c.title,avatar:c.avatar,source:c.source,provider:c.provider,note:ct('不在群組'),disabled:true}));
  // @All first: every member at once.
  const everyone=members.length>1?[{id:'all',title:'All',everyone:true,note:ct('所有成員')}]:[];
@@ -136,7 +149,15 @@ const pick=item=>mention.complete(item,()=>caretToEnd(page()));
 // "@member /…" offers that member's own slash commands and skills: the part after the name is what the menu reads and writes.
 const slashTarget=computed(()=>{
  const text=draft.value||'';if(!text.startsWith('@'))return null;
- for(const m of [...(room.value?.members||[])].sort((a,b)=>b.title.length-a.title.length)){const prefix='@'+m.title+' ';if(text.startsWith(prefix)&&text.slice(prefix.length).startsWith('/'))return {member:m,prefix};}
+ // Of members sharing that name, the one picked from the menu; none picked, none (the server then
+ // asks for a pick rather than a command going to the first of them).
+ const members=room.value?.members||[],picked=mention.current.value.map(m=>m.id);
+ for(const m of [...members].sort((a,b)=>b.title.length-a.title.length)){
+  const prefix='@'+m.title+' ';if(!text.startsWith(prefix)||!text.slice(prefix.length).startsWith('/'))continue;
+  const same=members.filter(x=>x.title===m.title);
+  const member=same.length>1?same.find(x=>picked.includes(x.id)):m;
+  return member?{member,prefix}:null;
+ }
  return null;
 });
 const slashDraft=computed({get:()=>slashTarget.value?draft.value.slice(slashTarget.value.prefix.length):'',set:v=>{if(slashTarget.value)draft.value=slashTarget.value.prefix+v;}});
@@ -168,19 +189,39 @@ async function refresh(opening=false){
  catch(e){if(id.value===want)error.value=e.message;}
 }
 watch(()=>room.value?.messages?.length,()=>{if(atBottom)toBottom();});
+// A message whose answer was lost keeps its request id for its room while the same draft is sent
+// again, so the server takes the retry for the same message; a changed
+// text, quote or pick, another room, another account, or a confirmed send makes a new one.
+const unsent=new Map();
+watch(()=>w.user.value?.id,()=>unsent.clear());
+// Everything a send is for is fixed before its first wait: the room, text, quote, picks
+// and the command's member, so another room shown meanwhile gets nothing of it.
 async function send(){
  if(!canSend.value)return;
- const text=draft.value.trim();sending.value=true;
+ const gid=id.value,owner=w.user.value?.id,text=draft.value.trim(),edit=editOf.value,quote=replyDraft.value,picks=mention.current.value.map(m=>m.id),target=slashTarget.value,command=target?slashDraft.value.trim():'';
+ const here=()=>id.value===gid&&w.user.value?.id===owner;
+ const clearSent=()=>{
+  if(id.value===gid){if(editOf.value===edit)setDraft('',replyDraft.value===quote?null:replyDraft.value);}
+  else{const kept=drafts.get(gid);if(kept?.edit===edit)drafts.delete(gid);}
+ };
+ sendingRooms.add(gid);
  try{
   // A terminal command for one member runs in its terminal, which then opens; a skill
   // or anything else goes to it as a message, as in its own chat.
-  const target=slashTarget.value;
-  if(target&&isAdmin.value&&await slash.resolveTerminal(slashDraft.value)){await commandInGroup(id.value,target.member.id,slashDraft.value.trim());draft.value='';terminalFor.value=target.member;return;}
-  const quote=replyDraft.value;
-  await sendToGroup(id.value,text,mention.current.value.map(m=>m.id),quote?.id);draft.value='';if(replyDraft.value===quote)replyDraft.value=null;toBottom();
+  if(target&&isAdmin.value){
+   let found=null;try{found=await slash.resolveTerminal(command);}catch{found=null;}
+   if(found==='stale'||!here())return;
+   if(found){await commandInGroup(gid,target.member.id,command);clearSent();if(id.value===gid)terminalFor.value=target.member;return;}
+  }
+  const print=JSON.stringify([owner,gid,text,picks,quote?.id||null]);
+  let pending=unsent.get(gid);
+  if(pending?.print!==print){pending={print,key:newGroupRequestId()};unsent.set(gid,pending);}
+  await sendToGroup(gid,text,picks,quote?.id,pending.key);
+  if(unsent.get(gid)===pending)unsent.delete(gid);
+  clearSent();if(id.value===gid)toBottom();
  }
  catch(e){f7.dialog.alert(ct(e.message),ct('傳送失敗'));}
- finally{sending.value=false;}
+ finally{sendingRooms.delete(gid);}
 }
 const checklistSource=computed(()=>({lists:room.value?.checklists||[],change:body=>changeGroupChecklist(id.value,body)}));
 function newChecklist(){f7.dialog.prompt('',ct('新清單名稱'),title=>{title=String(title??'').trim();if(title)changeGroupChecklist(id.value,{title});},()=>{},'');}
@@ -224,7 +265,7 @@ const drafts=new Map();
 function follow(route){
  const next=route?.path==='/group/'?route.query?.id:null;
  if(!next||next===id.value)return;
- drafts.set(id.value,{text:draft.value,reply:replyDraft.value});const kept=drafts.get(next);draft.value=kept?.text||'';replyDraft.value=kept?.reply||null;
+ drafts.set(id.value,{text:draft.value,reply:replyDraft.value,edit:editOf.value});const kept=drafts.get(next);setDraft(kept?.text||'',kept?.reply||null,kept?.edit);
  id.value=next;viewingGroup.value=next;room.value=null;error.value='';foundId.value=null;searchText.value='';terminalFor.value=null;
  refresh(true).then(toBottom);
 }
