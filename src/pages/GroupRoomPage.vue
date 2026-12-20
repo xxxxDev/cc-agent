@@ -67,10 +67,11 @@ import {ref,reactive,computed,watch,nextTick,onMounted,onBeforeUnmount,inject,Te
 import {f7} from 'framework7-vue';
 import {ct,listJoin} from '../js/agent-i18n.js';
 import {defaultAvatar} from '../js/avatarShape.js';
+import {GROUP_UNSENT_STORE} from '../js/auth.js';
 import {activeTab} from '../js/tab-session.js';
 import {shouldSendOnEnter} from '../js/chatKeyboard.js';
 import {useMentionMenu,caretToEnd} from '../js/mentionMenu.js';
-import {room,viewingGroup,loadRoom,sendToGroup,newGroupRequestId,changeGroupChecklist,searchGroup,commandInGroup} from '../js/groups.js';
+import {room,viewingGroup,loadRoom,sendToGroup,newGroupRequestId,groupRequestStatus,changeGroupChecklist,searchGroup,commandInGroup} from '../js/groups.js';
 import {useSlashMenu} from '../js/slashMenu.js';
 import {sheetSwipe} from '../js/sheetSwipe.js';
 import SlashMenu from '../components/SlashMenu.vue';
@@ -144,21 +145,35 @@ const mention=useMentionMenu({draft,scope:id,agents:computed(()=>{
  const everyone=members.length>1?[{id:'all',title:'All',everyone:true,note:ct('所有成員')}]:[];
  return [...everyone,...inRoom,...others];
 })});
+// Who the draft names is part of it too: another member picked for the same text ("@QA" once QA1,
+// now QA2) is an edit, so the answer to the send made before it leaves the draft and its picks.
+// Another room shown changes the picks in view without anything being edited: not counted.
+const pickSig=computed(()=>mention.current.value.map(m=>m.id+'@'+m.at).join('|'));
+watch([pickSig,id],([,now],[,was])=>{if(now===was&&!restoring)editOf.value=++editSeq;},{flush:'sync'});
 const page=()=>scroll.value?.closest('.page');
 const pick=item=>mention.complete(item,()=>caretToEnd(page()));
 // "@member /…" offers that member's own slash commands and skills: the part after the name is what the menu reads and writes.
 const slashTarget=computed(()=>{
  const text=draft.value||'';if(!text.startsWith('@'))return null;
- // Of members sharing that name, the one picked from the menu; none picked, none (the server then
- // asks for a pick rather than a command going to the first of them).
- const members=room.value?.members||[],picked=mention.current.value.map(m=>m.id);
- for(const m of [...members].sort((a,b)=>b.title.length-a.title.length)){
-  const prefix='@'+m.title+' ';if(!text.startsWith(prefix)||!text.slice(prefix.length).startsWith('/'))continue;
-  const same=members.filter(x=>x.title===m.title);
-  const member=same.length>1?same.find(x=>picked.includes(x.id)):m;
-  return member?{member,prefix}:null;
+ // The member picked for the opening name, while still in the room under that name; everyone
+ // picked, or a member gone or renamed since, none: a command never goes to another member, and
+ // the server checks the same (agentStore commandInGroup).
+ const members=room.value?.members||[],first=mention.current.value.find(m=>m.at===0);
+ if(first){
+  if(first.id==='all')return null;
+  const member=members.find(x=>x.id===first.id&&x.title===first.title),prefix='@'+first.title+' ';
+  return member&&text.startsWith(prefix)&&text.slice(prefix.length).startsWith('/')?{member,prefix}:null;
  }
- return null;
+ // Typed by hand: read as the server reads it (agentStore groupLeading): only when exactly one
+ // member's whole name opens the text. Two of one name, a name that begins another ("@Dev Ops":
+ // Dev, or Dev Ops) or All, which could be everyone, is no command: it goes as a message, which
+ // the server refuses as unsure. That includes a member whose name begins with All ("@All Ops"):
+ // "@All" alone is everyone too (the page sent it as a command, the server refused).
+ const ENDS=/^($|[\s,，。.!！?？:：;；、)）])/;
+ const can=members.filter(m=>text.startsWith('@'+m.title)&&ENDS.test(text.slice(m.title.length+1)));
+ if(can.length!==1||can[0].title.toLowerCase()==='all'||/^@all/i.test(text)&&ENDS.test(text.slice(4)))return null;
+ const m=can[0],prefix='@'+m.title+' ';
+ return text.startsWith(prefix)&&text.slice(prefix.length).startsWith('/')?{member:m,prefix}:null;
 });
 const slashDraft=computed({get:()=>slashTarget.value?draft.value.slice(slashTarget.value.prefix.length):'',set:v=>{if(slashTarget.value)draft.value=slashTarget.value.prefix+v;}});
 const slash=useSlashMenu({draft:slashDraft,conversationId:computed(()=>slashTarget.value?.member.id||null),caret:()=>caretToEnd(page())});
@@ -189,39 +204,130 @@ async function refresh(opening=false){
  catch(e){if(id.value===want)error.value=e.message;}
 }
 watch(()=>room.value?.messages?.length,()=>{if(atBottom)toBottom();});
-// A message whose answer was lost keeps its request id for its room while the same draft is sent
-// again, so the server takes the retry for the same message; a changed
-// text, quote or pick, another room, another account, or a confirmed send makes a new one.
-const unsent=new Map();
-watch(()=>w.user.value?.id,()=>unsent.clear());
+// A message whose answer never came (the connection dropped, a 5xx) may or may not have been
+// stored. Its request id is kept so that sending it again is a retry the server takes for the same
+// message, never a second one: one list for this tab (sessionStorage; in memory only where that
+// cannot be written), each {owner, gid, print, key, until} and nothing else, never the text.
+// - print: a hash of the account, room, text, quote and picks, the picks in the order of their
+//   places, so picking the same member again at the same place is the same message.
+// - until: ten minutes from the first try, not moved on by a retry. Past it the record is dropped
+//   (read or written) and the same text is a new message.
+// - At most 20: the oldest goes first. Another account's are dropped as soon as this one is known,
+//   all of them on signing out. A refusal (4xx) or a confirmed send drops it.
+// What the reader does is theirs: the alert offers to retry the same request or send a new
+// message; sending the same draft again is the retry. Nothing is sent by itself.
+const UNSENT_STORE=GROUP_UNSENT_STORE,UNSENT_MS=10*60_000,UNSENT_MAX=20;
+let unsentMemory=null;
+function unsentKept(){
+ let v;try{v=JSON.parse(sessionStorage.getItem(UNSENT_STORE)||'[]');}catch{v=unsentMemory||[];}
+ if(unsentMemory)v=unsentMemory;
+ const now=Date.now();
+ return (Array.isArray(v)?v:[]).filter(r=>r&&typeof r.owner==='string'&&typeof r.gid==='string'&&typeof r.key==='string'&&typeof r.print==='string'&&Number.isFinite(r.until)&&r.until>now).map(r=>({owner:r.owner,gid:r.gid,print:r.print,key:r.key,until:r.until}));
+}
+function keepUnsent(list){
+ const kept=[...list].sort((a,b)=>a.until-b.until).slice(-UNSENT_MAX);
+ try{if(kept.length)sessionStorage.setItem(UNSENT_STORE,JSON.stringify(kept));else sessionStorage.removeItem(UNSENT_STORE);unsentMemory=null;}
+ catch{unsentMemory=kept;}
+}
+const dropUnsent=key=>keepUnsent(unsentKept().filter(r=>r.key!==key));
+async function fingerprint(parts){
+ const bytes=new TextEncoder().encode(JSON.stringify(parts));
+ try{const d=await crypto.subtle.digest('SHA-256',bytes);return [...new Uint8Array(d)].map(b=>b.toString(16).padStart(2,'0')).join('');}
+ // No subtle crypto (a plain-http address): FNV-1a, still not the text.
+ catch{let h=0xcbf29ce484222325n;for(const b of bytes){h^=BigInt(b);h=(h*0x100000001b3n)&0xffffffffffffffffn;}return 'fnv-'+h.toString(16);}
+}
+// Another account's are dropped as soon as this one is known (on opening too), all of them on signing out.
+watch(()=>w.user.value?.id,(now,was)=>{if(now)keepUnsent(unsentKept().filter(r=>r.owner===now));else if(was)keepUnsent([]);},{immediate:true});
+// Asked once a page, on opening a room: each message of this account and room the page is unsure
+// of. Stored: said, and dropped. Not found: that is not proof it never arrived (a late answer, or
+// past the room's newest 1000), so it is said as not known, and the record stays for a retry.
+const checkedUnsent=new Set();
+async function checkUnsent(gid){
+ const owner=w.user.value?.id;if(!owner||!gid)return;
+ for(const r of unsentKept().filter(r=>r.owner===owner&&r.gid===gid&&!checkedUnsent.has(r.key))){
+  checkedUnsent.add(r.key);
+  if(sendingRooms.has(gid))continue;
+  let answer;try{answer=await groupRequestStatus(gid,r.key);}catch{checkedUnsent.delete(r.key);continue;}
+  if(w.user.value?.id!==owner)return;
+  if(answer.sent)dropUnsent(r.key);
+  f7.toast.create({text:ct(answer.sent?'上一則沒有收到回應的訊息其實已經送出，不用再送一次。':'上一則沒有收到回應的訊息目前查不到，但無法確定沒有送出。從第一次送出起 10 分鐘內，再按一次傳送同樣內容會重試原請求，伺服器會比對這個群最近 1000 則，已收到的不會再存一則；要另送一則新的，請在失敗提示選「另送新訊息」。'),closeTimeout:6000}).open();
+ }
+}
+// The send made again under another request id: a new message, which may be a second copy if the
+// first was stored after all. Only on the reader's choice. Its answer clears the draft it was
+// sent from as the first try's would (clearSent): that room's draft and picks, if not edited since,
+// wherever the reader is now.
+async function sendAgainAsNew(gid,owner,text,picks,quote,print,edit,clearSent){
+ if(w.user.value?.id!==owner)return;
+ const key=newGroupRequestId();
+ keepUnsent([...unsentKept().filter(r=>!(r.owner===owner&&r.gid===gid&&r.print===print)),{owner,gid,print,key,until:Date.now()+UNSENT_MS}]);
+ await sendRecorded(gid,text,picks,quote,key,edit,clearSent);
+}
+// One try of a recorded send, and what its answer means for the record.
+async function sendRecorded(gid,text,picks,quote,key,edit,clearSent){
+ sendingRooms.add(gid);
+ try{
+  await sendToGroup(gid,text,picks,quote?.id,key);
+  dropUnsent(key);
+  (clearSent||(()=>{if(id.value===gid&&editOf.value===edit)setDraft('',replyDraft.value===quote?null:replyDraft.value);}))();
+  if(id.value===gid)toBottom();
+  return true;
+ }catch(e){
+  // Refused (4xx): not stored, so nothing to retry under this id. No answer, or a 5xx: not known.
+  const known=Number.isInteger(e.status)&&e.status>=400&&e.status<500;
+  if(known){dropUnsent(key);f7.dialog.alert(ct(e.message),ct('傳送失敗'));return false;}
+  unknownSend(gid,text,picks,quote,key,edit,clearSent,e);
+  return false;
+ }finally{sendingRooms.delete(gid);}
+}
+// The dialog was left open past the record's ten minutes (or the record is gone, signed out):
+// neither choice can be made safely now. Said so, nothing sent; the draft stays for the reader to
+// look in the group and decide.
+function expiredSend(){f7.dialog.alert(ct('這則訊息的保留時間（第一次送出起 10 分鐘）已過，無法確定是否已送出。草稿還在：請先看群裡有沒有這則，再決定要不要重新傳送。'),ct('傳送結果不明'));}
+// Not known whether it was stored: the reader chooses. Close keeps the record (the same draft sent
+// again is this retry); retry sends it now under the same id; another sends a new message.
+function unknownSend(gid,text,picks,quote,key,edit,clearSent,e){
+ const owner=w.user.value?.id;
+ f7.dialog.create({title:ct('傳送結果不明'),
+  text:ct('沒有收到伺服器的回應，這則訊息可能已經送出，也可能沒有。')+' '+ct(e.message)+' '+ct('重試原請求：從第一次送出起 10 分鐘內有效，伺服器比對這個群最近 1000 則，已收到就不會再存一則。另送新訊息：用新的請求送出，如果第一次其實已送出，群裡會有兩則。'),
+  verticalButtons:true,
+  buttons:[
+   {text:ct('關閉'),bold:false},
+   {text:ct('重試原請求'),onClick:()=>{if(w.user.value?.id!==owner)return;if(!unsentKept().some(r=>r.key===key))return expiredSend();sendRecorded(gid,text,picks,quote,key,edit,clearSent);}},
+   {text:ct('另送新訊息（可能重複）'),onClick:async()=>{if(w.user.value?.id!==owner)return;const print=unsentKept().find(r=>r.key===key)?.print;if(!print)return expiredSend();await sendAgainAsNew(gid,owner,text,picks,quote,print,edit,clearSent);}},
+  ]}).open();
+}
 // Everything a send is for is fixed before its first wait: the room, text, quote, picks
 // and the command's member, so another room shown meanwhile gets nothing of it.
 async function send(){
  if(!canSend.value)return;
- const gid=id.value,owner=w.user.value?.id,text=draft.value.trim(),edit=editOf.value,quote=replyDraft.value,picks=mention.current.value.map(m=>m.id),target=slashTarget.value,command=target?slashDraft.value.trim():'';
+ const gid=id.value,owner=w.user.value?.id,text=draft.value.trim(),edit=editOf.value,quote=replyDraft.value,target=slashTarget.value,command=target?slashDraft.value.trim():'';
+ // Each pick with the place of its name in the text as sent (trimmed), in the order of their places.
+ const lead=draft.value.length-draft.value.trimStart().length,picks=mention.current.value.map(m=>({id:m.id,title:m.title,at:m.at-lead})).sort((a,b)=>a.at-b.at);
  const here=()=>id.value===gid&&w.user.value?.id===owner;
  const clearSent=()=>{
   if(id.value===gid){if(editOf.value===edit)setDraft('',replyDraft.value===quote?null:replyDraft.value);}
-  else{const kept=drafts.get(gid);if(kept?.edit===edit)drafts.delete(gid);}
+  // Its picks go with it: a name typed there later is typed, not the one picked for this send.
+  else{const kept=drafts.get(gid);if(kept?.edit===edit){drafts.delete(gid);mention.forget(gid);}}
  };
  sendingRooms.add(gid);
+ let key;
  try{
   // A terminal command for one member runs in its terminal, which then opens; a skill
   // or anything else goes to it as a message, as in its own chat.
   if(target&&isAdmin.value){
    let found=null;try{found=await slash.resolveTerminal(command);}catch{found=null;}
    if(found==='stale'||!here())return;
-   if(found){await commandInGroup(gid,target.member.id,command);clearSent();if(id.value===gid)terminalFor.value=target.member;return;}
+   if(found){await commandInGroup(gid,target.member.id,command,text,picks);clearSent();if(id.value===gid)terminalFor.value=target.member;return;}
   }
-  const print=JSON.stringify([owner,gid,text,picks,quote?.id||null]);
-  let pending=unsent.get(gid);
-  if(pending?.print!==print){pending={print,key:newGroupRequestId()};unsent.set(gid,pending);}
-  await sendToGroup(gid,text,picks,quote?.id,pending.key);
-  if(unsent.get(gid)===pending)unsent.delete(gid);
-  clearSent();if(id.value===gid)toBottom();
+  const print=await fingerprint([owner,gid,text,picks.map(p=>[p.at,p.id,p.title]),quote?.id||null]);
+  const kept=unsentKept().find(r=>r.owner===owner&&r.gid===gid&&r.print===print);
+  key=kept?.key||newGroupRequestId();
+  if(!kept)keepUnsent([...unsentKept(),{owner,gid,print,key,until:Date.now()+UNSENT_MS}]);
  }
- catch(e){f7.dialog.alert(ct(e.message),ct('傳送失敗'));}
+ catch(e){f7.dialog.alert(ct(e.message),ct('傳送失敗'));return;}
  finally{sendingRooms.delete(gid);}
+ if(key)await sendRecorded(gid,text,picks,quote,key,edit,clearSent);
 }
 const checklistSource=computed(()=>({lists:room.value?.checklists||[],change:body=>changeGroupChecklist(id.value,body)}));
 function newChecklist(){f7.dialog.prompt('',ct('新清單名稱'),title=>{title=String(title??'').trim();if(title)changeGroupChecklist(id.value,{title});},()=>{},'');}
@@ -267,14 +373,14 @@ function follow(route){
  if(!next||next===id.value)return;
  drafts.set(id.value,{text:draft.value,reply:replyDraft.value,edit:editOf.value});const kept=drafts.get(next);setDraft(kept?.text||'',kept?.reply||null,kept?.edit);
  id.value=next;viewingGroup.value=next;room.value=null;error.value='';foundId.value=null;searchText.value='';terminalFor.value=null;
- refresh(true).then(toBottom);
+ refresh(true).then(()=>{toBottom();checkUnsent(next);});
 }
 let cleanup,cleanupComposer,timer;
 const onChanged=()=>{if(activeTab.value==='view-groups')refresh();};
 onMounted(()=>{
  viewingGroup.value=id.value;
  if(room.value?.id!==id.value)room.value=null;
- refresh(true).then(toBottom);
+ refresh(true).then(()=>{toBottom();checkUnsent(id.value);});
  const el=page();cleanupComposer=bindConversationComposer(el);cleanup=bindConversationViewport(el);
  window.addEventListener('cc-agent-changed',onChanged);
  props.f7router?.on('routeUrlUpdate',follow);

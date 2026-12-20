@@ -16,8 +16,13 @@ export const isAuthenticated = computed(() => Boolean(currentUser.value));
 // role, language and the like, no token), so a start with no network opens the app instead
 // of a blank or a spinner. Only the server saying so (401/403) or signing out forgets it.
 const REMEMBER_KEY = 'cc-agent-signed-in';
+// The group rooms' sends whose answer never came (pages/GroupRoomPage.vue): request ids kept for a
+// retry in this tab. They are the account's, so signing out (or the server saying the sign-in is
+// gone) drops them here, whether a group room is open or not.
+export const GROUP_UNSENT_STORE = 'cc-group-unsent';
 function remember(user) {
   try { if (user) localStorage.setItem(REMEMBER_KEY, JSON.stringify(user)); else localStorage.removeItem(REMEMBER_KEY); } catch { /* storage is optional */ }
+  if (!user) { try { sessionStorage.removeItem(GROUP_UNSENT_STORE); } catch { /* storage is optional */ } }
 }
 function remembered() {
   try { const user = JSON.parse(localStorage.getItem(REMEMBER_KEY) || 'null'); return user && user.id ? user : null; } catch { return null; }
