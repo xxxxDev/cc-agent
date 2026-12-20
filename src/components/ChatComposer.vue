@@ -19,7 +19,7 @@
      :data-empty="empty" dir="auto" autocomplete="off" inputmode="text" enterkeyhint="enter"
      autocorrect="on" autocapitalize="sentences" spellcheck="true"
      @input="input" @compositionstart="compositionStart" @compositionend="compositionEnd" @blur="compositionLost"
-     @keydown="keydown" @beforeinput="lineBreak"/>
+     @keydown="keydown" @beforeinput="lineBreak" @pointerdown="caretMoved"/>
    </div>
    <div class="toolbar-pane composer-end" @click.capture="guardComposition"><slot name="inner-end"/></div>
   </div>
@@ -54,7 +54,14 @@ function compositionEnd(){composing=false;input();}
 // and the send button ignored, until some later composition ended. Leaving the box, or the
 // picker answering, ends it.
 function compositionLost(){if(!composing)return;composing=false;input();}
-function keydown(event){if(composing||event.isComposing||event.keyCode===229)return;if(event.key==='Escape'&&props.reply){event.preventDefault();emit('cancel-reply');return;}emit('keydown',event);}
+// The reader moving the caret themself (a key that moves it, a shortcut, a tap or click in the box)
+// ends a caret being settled (settleCaret below): where they put it is where it is, not the spot it
+// was given back to (Command+Left within the settling moment left the @ menu open
+// on the old spot). The keys the @ menu uses (up, down, Tab, Enter, Esc) are not counted.
+const MOVES_CARET=new Set(['ArrowLeft','ArrowRight','Home','End','PageUp','PageDown']);
+let caretMoves=0;
+function caretMoved(){caretMoves++;const e=editor.value;if(e)delete e.dataset.caretSettling;}
+function keydown(event){if(!['Shift','Control','Alt','Meta'].includes(event.key)&&(MOVES_CARET.has(event.key)||event.metaKey||event.ctrlKey||event.altKey))caretMoved();if(composing||event.isComposing||event.keyCode===229)return;if(event.key==='Escape'&&props.reply){event.preventDefault();emit('cancel-reply');return;}emit('keydown',event);}
 // A line break is put in here rather than left to the browser: on an iPhone, after the second
 // Enter the box grew a line but the caret stayed a line up, catching up only later. The break
 // goes in at the caret; at the end of the text a second break holds the new empty line open
@@ -83,10 +90,23 @@ function settleCaret(){
  const e=editor.value,sel=window.getSelection();
  if(!e||composing||!sel?.rangeCount||!sel.getRangeAt(0).collapsed||!e.contains(sel.getRangeAt(0).startContainer))return;
  const at=textOffset(e,sel.getRangeAt(0));
+ // A touch screen's only: a mouse-and-keyboard browser draws its caret where it is, and the frame
+ // without one is a frame the @ menu, which reads the caret, sees none.
+ if(!navigator.maxTouchPoints)return;
  // Put back on the same spot changed nothing an iPhone noticed, with any keyboard: the caret
  // is taken away for a frame and given back, a real change of selection, which makes it draw
  // the caret anew.
- const again=()=>{if(document.activeElement!==e||composing)return;const s2=window.getSelection();if(!s2?.rangeCount)return;const r=s2.getRangeAt(0);if(!r.collapsed||textOffset(e,r)!==at)return;s2.removeAllRanges();requestAnimationFrame(()=>{if(document.activeElement!==e||composing)return;const s3=window.getSelection();if(s3.rangeCount)return;s3.addRange(rangeAt(e,at));});};
+ // While the caret is away, and a moment after, the editor says where it was (data-caret-settling):
+ // the @ menu takes that for no caret or one at the very start, the browser's stand-in, so a tap
+ // on a row then picks for the "@" the reader typed (on a touch screen the pick
+ // landed before it, the caret read at 0 just after it was given back).
+ const mark=String(at),settled=()=>{if(e.dataset.caretSettling===mark)delete e.dataset.caretSettling;};
+ const again=()=>{if(document.activeElement!==e||composing)return;const s2=window.getSelection();if(!s2?.rangeCount)return;const r=s2.getRangeAt(0);if(!r.collapsed||textOffset(e,r)!==at)return;const length=e.textContent.length,moves=caretMoves;e.dataset.caretSettling=mark;setTimeout(settled,300);s2.removeAllRanges();requestAnimationFrame(()=>{if(document.activeElement!==e||composing||moves!==caretMoves)return;const s3=window.getSelection();
+  // Chrome may put a caret of its own at the start of a focused editor left without one, within
+  // that frame: it is not where the reader was, and the @ menu, which reads the caret, closed on
+  // it, and a pick landed nowhere or before the "@". Put back as well.
+  if(s3.rangeCount){const r3=s3.getRangeAt(0);if(!(r3.collapsed&&at>0&&textOffset(e,r3)===0&&e.textContent.length===length))return;s3.removeAllRanges();}
+  s3.addRange(rangeAt(e,at));});};
  requestAnimationFrame(()=>requestAnimationFrame(again));
 }
 function textOffset(root,range){const r=document.createRange();r.setStart(root,0);try{r.setEnd(range.startContainer,range.startOffset);}catch{return root.textContent.length;}return r.toString().length;}
