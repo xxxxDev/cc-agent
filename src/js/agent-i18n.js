@@ -946,6 +946,7 @@ const english = {
   // The Schedules tab (SchedulesPage.vue) and a scheduled message's label.
   "排程：": "Schedule: ",
   "自動喚醒": "Woken automatically",
+  "自動提醒": "Reminder",
   "額度用完": "Usage limit reached",
   "伺服器暫時出錯": "Server error",
   "Claude 需要重新登入": "Claude needs signing in again",

@@ -237,6 +237,9 @@ function cardOf(m){
  if(m.role==='user'&&m.loginNotice)return {icon:'checkmark_circle',name:ct('已通知 Agent')};
  // The wrap-up check CC Agent sends after a finished task.
  if(m.role==='user'&&m.wrapUp)return {icon:'checkmark_seal',name:ct('收尾檢查')};
+ // CC Agent's reminder that sent messages are still unanswered: a card, not a bubble that
+ // reads as the owner's own words.
+ if(m.role==='user'&&m.relayWait)return {icon:'bell',name:ct('自動提醒'),quiet:true};
  if(m.role==='system'&&m.notice==='limit')return m.apiError?{icon:'exclamationmark_triangle',name:ct('伺服器暫時出錯'),warn:true}:{icon:'hourglass',name:ct('額度用完'),warn:true};
  // A scope report filed for this agent: what it tried and what became of it; one the
  // agent solved within its scope is drawn quietly.
