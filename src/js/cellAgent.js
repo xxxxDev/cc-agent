@@ -18,7 +18,9 @@ export function useCellAgent({workspace, conversationId, detail, refresh, profil
  const error=ref(''),operation=ref(null),operationError=ref('');
  const activity=computed(()=>agentActivity(detail.value,operation.value));
  const wakeDone=agentOperation.useWakeDone(()=>detail.value,()=>activity.value);
- const locked=computed(()=>(!!activity.value||wakeDone.value)&&!operationError.value);
+ // As on the conversation page (agent-chat.js agentLocked): a choice the terminal waits for, shown to
+ // an admin, keeps its card usable while the start waits.
+ const locked=computed(()=>(!!activity.value||wakeDone.value)&&!operationError.value&&!(detail.value?.terminalPrompt&&workspace.user?.value?.role==='admin'));
  let disposed=false;
  async function attempt(fn){error.value='';try{return await fn();}catch(e){error.value=e.message;return null;}}
  // Start, compact and hand over wait until the agent is back, under the cell's own

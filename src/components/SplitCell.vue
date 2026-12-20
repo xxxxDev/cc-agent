@@ -22,7 +22,7 @@
      @open-peer="$emit('open-peer',$event)" @open-group="$emit('open-group',$event)" @reply="startReply"/>
     <!-- A menu waiting in the agent's terminal is answered here too, as on the
          conversation page; otherwise the chat would show only the agent at work. -->
-    <TerminalPromptCard v-if="detail.terminalPrompt" :key="detail.terminalPrompt.key" :prompt="detail.terminalPrompt" :send="chooseTerminal" :can-open="false"/>
+    <TerminalPromptCard v-if="detail.terminalPrompt&&isAdmin" :key="detail.terminalPrompt.key" :prompt="detail.terminalPrompt" :send="chooseTerminal" :can-open="false"/>
    </template>
    <div v-else-if="!failed" class="split-loading"><f7-preloader/></div>
   </div></div>

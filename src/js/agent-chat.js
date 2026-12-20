@@ -1057,7 +1057,10 @@ function enterSend(e){if(!shouldSendOnEnter(e,f7.device))return;e.preventDefault
 async function action(name,body={}){
  const id=selected.value;
  if(['compact','rotate','start','restart'].includes(name))return runAgentOperation(id,name,body);
- if(operations.value[id])return;
+ // An answer to the terminal's own question goes through while a start or restart waits: that
+ // start may be waiting for exactly this answer. The server still checks
+ // the admin and the question's key.
+ if(operations.value[id]&&name!=='terminal-choice')return;
  return attempt(async()=>{const owner=user.value?.id;const d=await api('/conversations/'+id+'/'+name,{method:'POST',body:JSON.stringify(body)});if(user.value?.id!==owner)return;updateAgent(d);await refresh();return d;});
 }
 // Esc for the web page: stops the reply being written, keeps the agent and the
