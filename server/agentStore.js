@@ -4768,9 +4768,24 @@ function runScheduleNow(id,{ownerActive,now=Date.now()}={}){
  const x=scheduleFor(id);
  if(x.status==='pending')throw error('待核准的排程要先核准',409);
  if(x.pendingRun)throw error('這個排程正在等待執行',409);
- scheduleRun(x,{pendingRun:{since:new Date(now).toISOString(),due:now,manual:true}});
+ scheduleRun(x,{pendingRun:{since:new Date(now).toISOString(),due:now,manual:true,version:RUN_VERSION}});
  runSchedules({now,ownerActive,only:id});
  return scheduleView(scheduleStore.get(id),true);
+}
+// A run's record says how far it got. RUN_VERSION marks runs set up since a run waiting for its
+// agent was marked (waited): one written before that has no mark, and is told by what it holds.
+const RUN_VERSION=2;
+// Waiting for its agent: not the owner's "run now" (its own wait), not started for this run
+// (launched, its own wait), not a script queued or running, and a plain message or a result
+// already made. A plain message is tried in the pass that sets it up, so one still there was
+// waiting, marked or not (written before the mark). A result is tried the moment it comes: one
+// marked waited was waiting; one from before the mark (no version) was too, or it would have been
+// handed over; one of this version without the mark has only just come, and is tried first.
+function awaitingAgent(x){
+ const pr=x.pendingRun;
+ if(!pr||pr.manual||pr.launched||pr.scriptRunning)return false;
+ if(!(x.script||x.check||x.feed))return true;
+ return !!pr.text&&(!!pr.waited||pr.version!==RUN_VERSION);
 }
 // Called every half minute. A due schedule runs once, however many times it fell
 // due while the Mac slept or the service was down; its next time counts from now.
@@ -4801,11 +4816,17 @@ function runSchedules({now=Date.now(),ownerActive,only}={}){
   const c=state.conversations.find(c=>c.id===x.conversationId);
   // A run still waiting when its next one falls due is given up first, before the agent is asked
   // whether it takes messages: an agent back between the two would otherwise get the old run and
-  // then the new one. The new run is then set up in this same pass, once.
-  if(x.pendingRun?.waited&&!x.pendingRun.manual&&!x.pendingRun.scriptRunning&&!x.pendingRun.launched){
+  // then the new one. The new run is then set up in this same pass, once. Only a run waiting for
+  // its agent (awaitingAgent): not one whose script is queued or running, nor a result that only
+  // just came in.
+  if(awaitingAgent(x)){
    const deadline=x.nextAt?Date.parse(x.nextAt):Date.parse(x.pendingRun.since)+86400_000;
    if(now>=deadline){scheduleEnd(x,at,'skipped',c?.pausedByOwner?'Agent 由你暫停中，等到下次仍未上線':'Agent 一直沒有上線');x=scheduleStore.get(x.id);if(!x)continue;}
   }
+  // Started for this run and not ready within its wait: failed, whether or not it is ready by the
+  // time this pass sees it (a pass may come late, the Mac asleep), so an old run is never sent
+  // past its wait. The next run, if it is due, is then set up in this same pass.
+  if(x.pendingRun?.launched&&now-Date.parse(x.pendingRun.launched)>SCHEDULE_WAIT_MS){scheduleEnd(x,at,'failed','Agent 十分鐘內沒有啟動完成');x=scheduleStore.get(x.id);if(!x)continue;}
   if(!x.pendingRun){
    if(!x.nextAt||Date.parse(x.nextAt)>now)continue;
    const due=Date.parse(x.nextAt),next=require('./schedules').nextRun(x.frequency,new Date(now))?.toISOString()??null;
@@ -4813,7 +4834,7 @@ function runSchedules({now=Date.now(),ownerActive,only}={}){
    if(!ownerActive(c.owner)){scheduleEnd(x,at,'skipped','擁有者帳號已停用',{extra:{nextAt:next}});continue;}
    const g=reconcile(c,{fresh:true})&&active(c);
    if(!x.script&&!x.check&&!x.feed&&!takesMessages(c,g)&&['stopped','error'].includes(g.phase)&&x.whenPaused==='skip'&&!(g.dormant&&!c.pausedByOwner&&!c.pausedForUpdate)){scheduleEnd(x,at,'skipped','Agent 沒有在執行',{extra:{nextAt:next}});continue;}
-   scheduleRun(x,{nextAt:next,pendingRun:{since:at,due}});
+   scheduleRun(x,{nextAt:next,pendingRun:{since:at,due,version:RUN_VERSION}});
   }
   if(!c||c.archived){scheduleEnd(x,at,'failed','Agent 已刪除');continue;}
   if(!ownerActive(c.owner)){scheduleEnd(x,at,'skipped','擁有者帳號已停用');continue;}
@@ -4842,7 +4863,7 @@ function runSchedules({now=Date.now(),ownerActive,only}={}){
   }
   // Started for this run: given up after the wait. Waited for: given up when the
   // next run falls due, which then takes its place.
-  if(x.pendingRun.launched){if(now-Date.parse(x.pendingRun.launched)>SCHEDULE_WAIT_MS)scheduleEnd(x,at,'failed','Agent 十分鐘內沒有啟動完成');continue;}
+  if(x.pendingRun.launched)continue;
   if(!x.pendingRun.waited){scheduleRun(x,{pendingRun:{...x.pendingRun,waited:at}});x=scheduleStore.get(x.id);}
   // The last of set dates has no next run: it waits a day.
   const deadline=x.pendingRun.manual?Date.parse(x.pendingRun.since)+SCHEDULE_WAIT_MS:x.nextAt?Date.parse(x.nextAt):Date.parse(x.pendingRun.since)+86400_000;

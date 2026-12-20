@@ -317,6 +317,12 @@ function afterQuiet(quiet, at = new Date()) {
   return end;
 }
 // Past its last day (local time).
-const expired = (until, at = new Date()) => !!until && at >= new Date(new Date(until + 'T00:00:00').getTime() + 86400_000);
+// Past its last day: from the next calendar day's midnight where the server is, not 24 hours after
+// that day began, which a day of 23 or 25 hours (a clock change) puts an hour early or late.
+const expired = (until, at = new Date()) => {
+  if (!until) return false;
+  const [y, m, d] = String(until).split('-').map(Number);
+  return at >= new Date(y, m - 1, d + 1);
+};
 
 module.exports = { afterQuiet, expired, create, nextRun, frequencyOf, scriptOf, SCRIPT_INTERPRETERS, MAX_PENDING_PER_AGENT, MAX_SCHEDULES };
