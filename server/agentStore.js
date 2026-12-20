@@ -1914,18 +1914,52 @@ function updateGroupChecklist(owner,id,data){const x=groupFor(id,owner);checklis
 // A name counts only as a whole word: "@Bo" is not in "@Bob" or "x@Bo.com".
 const mentionOf=title=>new RegExp('(^|\\s)@'+title.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'(?=$|[\\s,，。.!！?？:：;；、)）])','g');
 // The members a message opens with: "@A @B, …" or "@A …".
-function groupLeading(x,text){
+// picked: the ids chosen from the @ menu, "all" for its All. They tell apart members who
+// share a name, and a member named All from everyone: a name that could be either and was
+// not picked is refused rather than sent to the first such member, or to all of them.
+const ENDS_NAME=/^($|[\s,，。.!！?？:：;；、)）])/;
+const AMBIGUOUS_TARGET='兩位以上成員同名，或有成員名叫 All：請從 @ 選單重新選擇收件人。';
+const AMBIGUOUS_PLACE='同名的成員在開頭和內文都有點名，分不出要交給哪一位：內文改成不用 @ 點名，或先替成員改名。';
+function groupLeading(x,text,picked=[]){
  const members=groupMembers(x).sort((a,b)=>b.title.length-a.title.length);
- const out=[];let rest=text;
+ const chosen=Array.isArray(picked)?picked.filter(i=>typeof i==='string'):[];
+ const out=[],used=new Set(),opened=new Map();let rest=text;
  for(;;){
   rest=rest.replace(/^[\s,，、]+/,'');
-  // "@All" opening a message: every member.
+  const hit=members.find(c=>rest.startsWith('@'+c.title)&&ENDS_NAME.test(rest.slice(c.title.length+1)));
+  // "@All" opening a message: every member, unless a longer name starts with it, or a member is
+  // named All and was the one picked.
   const all=/^@all(?=$|[\s,，。.!！?？:：;；、)）])/i.exec(rest);
-  if(all){for(const c of members)if(!out.includes(c.id))out.push(c.id);rest=rest.slice(4);continue;}
-  const a=members.find(c=>rest.startsWith('@'+c.title)&&/^($|[\s,，。.!！?？:：;；、)）])/.test(rest.slice(c.title.length+1)));
-  if(!a)break;
+  if(all&&(!hit||hit.title.length<=3)){
+   const allMembers=members.filter(c=>c.title.toLowerCase()==='all');
+   const member=allMembers.find(c=>chosen.includes(c.id)&&!used.has(c.id));
+   if(member){used.add(member.id);if(!out.includes(member.id))out.push(member.id);}
+   else if(allMembers.length&&!chosen.includes('all'))throw error(AMBIGUOUS_TARGET,409);
+   else for(const c of members)if(!out.includes(c.id))out.push(c.id);
+   rest=rest.slice(4);continue;
+  }
+  if(!hit)break;
+  const same=members.filter(c=>c.title===hit.title);
+  let a=hit;
+  if(same.length>1){
+   // In the order they were picked, not the group's order.
+   a=chosen.map(i=>same.find(c=>c.id===i)).find(c=>c&&!used.has(c.id));
+   if(!a)throw error(AMBIGUOUS_TARGET,409);
+   opened.set(hit.title,(opened.get(hit.title)||0)+1);
+  }
+  used.add(a.id);
   if(!out.includes(a.id))out.push(a.id);
   rest=rest.slice(a.title.length+1);
+ }
+ // A name two members share, opening the message: sent only when each time it is written was a
+ // pick of its own, all of them at the opening. A name typed by hand, a pick left over from an
+ // earlier choice, or the same name picked again later in the text cannot be told apart, so
+ // nothing is guessed.
+ for(const [title,n] of opened){
+  const picks=new Set(chosen.filter(i=>members.some(c=>c.id===i&&c.title===title))).size;
+  const written=(text.match(mentionOf(title))||[]).length;
+  if(picks!==written)throw error(AMBIGUOUS_TARGET,409);
+  if(written>n)throw error(AMBIGUOUS_PLACE,409);
  }
  return out;
 }
@@ -1944,8 +1978,12 @@ function sendToGroup(owner,id,text,key,mentionIds,replyTo){
  // Only the names the message opens with are who it is for: "@A go and ask @B" goes
  // to A alone. Every member named anywhere, picked
  // from the menu or written in full, is shown as a tag.
+ // A pick from the menu that no longer fits, a member gone or renamed since, is refused: the
+ // message is not sent to the lead, or anyone else, in its place.
+ const memberList=groupMembers(x);
+ for(const i of Array.isArray(mentionIds)?mentionIds.filter(i=>typeof i==='string'&&i!=='all'):[]){const mem=memberList.find(c=>c.id===i);if(!mem||!mentionOf(mem.title).test(text))throw error('選過的成員已離開或改名：請從 @ 選單重新選擇收件人。',409);}
  const picked=mentionsFor(owner,mentionIds,text).filter(m=>x.members.includes(m.id)).map(m=>m.id);
- const leading=groupLeading(x,text.trim()),all=[...new Set([...leading,...picked,...groupNamed(x,text.trim())])];
+ const leading=groupLeading(x,text.trim(),mentionIds),all=[...new Set([...leading,...picked,...groupNamed(x,text.trim())])];
  const named=leading,targets=named.length?named:[x.lead];
  // A reply to an earlier message of this group: kept only
  // when it names one shown there; an unknown one is dropped, not refused, as in an agent's chat.

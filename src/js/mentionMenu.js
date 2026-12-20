@@ -54,8 +54,30 @@ export function useMentionMenu({draft, agents, scope = null}) {
   const pickedBy = ref({});
   const key = () => (scope ? scope.value || '' : '');
   const picked = computed({get: () => pickedBy.value[key()] || [], set: v => { pickedBy.value = {...pickedBy.value, [key()]: v}; }});
-  const current = computed(() => picked.value.filter(m => (draft.value || '').includes('@' + m.title)));
-  watch(() => draft.value, v => { if (!v && picked.value.length) picked.value = []; });
+  // How often the text writes a name, as a whole name (the server reads it the same way).
+  const written = (text, title) => (text.match(new RegExp('(^|\\s)@' + title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?=$|[\\s,，。.!！?？:：;；、)）])', 'g')) || []).length;
+  // Picks of a name written fewer times than it was picked (two members of one name, or All and
+  // a member named All, one of them deleted): which one is left is not known, so none of them is
+  // kept, and nothing is guessed. The server then asks for a new pick.
+  const unsure = (list, text) => {
+    const count = {};
+    for (const m of list) count[m.title] = (count[m.title] || 0) + 1;
+    return new Set(Object.keys(count).filter(t => count[t] > 1 && written(text, t) < count[t]));
+  };
+  const current = computed(() => {
+    const text = draft.value || '', drop = unsure(picked.value, text);
+    return picked.value.filter(m => !drop.has(m.title) && written(text, m.title) > 0);
+  });
+  // A pick whose name has left the text goes too: the same name typed back by hand is then typed,
+  // not picked, and stands for no one in particular. Only while the same conversation stays
+  // shown: on a switch the draft may not be the new one's yet.
+  watch(() => [key(), draft.value], ([k, v], [was]) => {
+    if (k !== was) return;
+    if (!v) { if (picked.value.length) picked.value = []; return; }
+    const drop = unsure(picked.value, v);
+    const keep = picked.value.filter(m => !drop.has(m.title) && written(v, m.title) > 0);
+    if (keep.length !== picked.value.length) picked.value = keep;
+  });
   const query = computed(() => { draft.value; caret.value; const m = /(?:^|\s)@([^\s@]*)$/.exec(before()); return m ? m[1].toLowerCase() : null; });
   const items = computed(() => {
     const q = query.value;
@@ -77,9 +99,15 @@ export function useMentionMenu({draft, agents, scope = null}) {
     // The rest of the word after the caret goes too, or picked a letter back that letter was left
     // behind after the name; a space already there is used.
     const rest = (draft.value || '').slice(before().length).replace(/^[^\s@]*/, '');
+    // Earlier picks of this name no longer all in the text (one taken back to pick this one):
+    // they go, so the name written stands for the picks still there and this one.
+    const earlier = picked.value.filter(m => m.title === item.title && m.id !== item.id);
+    if (earlier.length > written(draft.value || '', item.title)) picked.value = picked.value.filter(m => m.title !== item.title);
     const head = before().replace(/@([^\s@]*)$/, '@' + item.title + (/^[ \t\u00a0]/.test(rest) ? '' : ' ')), tail = rest;
     draft.value = head + tail;
-    if (!item.everyone && !picked.value.some(m => m.id === item.id)) picked.value = [...picked.value, {id: item.id, title: item.title}];
+    // Everyone (a group's All) is kept as 'all': the server then tells it from a member named All.
+    // Picked again, it moves to the end: the latest choice is the one a name in the text stands for.
+    picked.value = [...picked.value.filter(m => m.id !== item.id), {id: item.id, title: item.title}];
     dismissed.value = null;
     // Picked in the middle: the caret goes after the name, not to the end.
     const el = editorEl.value;
