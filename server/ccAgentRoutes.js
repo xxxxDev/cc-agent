@@ -232,7 +232,9 @@ app.delete('/api/groups/:id',(req,res,next)=>{try{agents.removeGroup(req.userId,
 app.post('/api/groups/:id/messages',(req,res,next)=>{try{agents.sendToGroup(req.userId,req.params.id,req.body?.text,req.body?.requestId,req.body?.mentions,req.body?.replyTo);res.json(agents.groupView(agents.groupFor(req.params.id,req.userId),true));}catch(e){next(e);}});
 app.post('/api/groups/:id/checklist',(req,res,next)=>{try{res.json(agents.updateGroupChecklist(req.userId,req.params.id,req.body||{}));}catch(e){next(e);}});
 // A member's terminal command, from the group: the terminal is an admin's.
-app.post('/api/groups/:id/command',(req,res,next)=>{try{if(req.role!=='admin')throw agents.error('Admin only',403);res.json(agents.commandInGroup(req.userId,req.params.id,req.body?.agentId,req.body?.command));}catch(e){next(e);}});
+app.post('/api/groups/:id/command',(req,res,next)=>{try{if(req.role!=='admin')throw agents.error('Admin only',403);res.json(agents.commandInGroup(req.userId,req.params.id,req.body?.agentId,req.body?.command,req.body?.text,req.body?.mentions));}catch(e){next(e);}});
+// Whether a message whose answer was lost was stored (GroupRoomPage, after a reload).
+app.get('/api/groups/:id/requests/:key',(req,res,next)=>{try{res.json(agents.groupRequestStatus(req.userId,req.params.id,req.params.key));}catch(e){next(e);}});
 app.post('/api/groups/:id/search',(req,res,next)=>{try{res.json(agents.searchGroup(req.userId,req.params.id,req.body?.q));}catch(e){next(e);}});
 // Searching one's own conversations, or one of them. A POST, so what was searched
 // for stays out of the audit log, which records each request's address.

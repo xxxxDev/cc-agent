@@ -1914,53 +1914,98 @@ function updateGroupChecklist(owner,id,data){const x=groupFor(id,owner);checklis
 // A name counts only as a whole word: "@Bo" is not in "@Bob" or "x@Bo.com".
 const mentionOf=title=>new RegExp('(^|\\s)@'+title.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'(?=$|[\\s,，。.!！?？:：;；、)）])','g');
 // The members a message opens with: "@A @B, …" or "@A …".
-// picked: the ids chosen from the @ menu, "all" for its All. They tell apart members who
-// share a name, and a member named All from everyone: a name that could be either and was
-// not picked is refused rather than sent to the first such member, or to all of them.
+// picked: what the @ menu chose, each {id, at, title}: the member (id 'all' for everyone) chosen
+// for the name written at that offset of the message, as sent (trimmed). A pick is tied to its
+// place, so a pick in the opening says nothing about a name later in the text, and the other way
+// round. A name typed by hand stands for its member only when no other member could be meant: two
+// members of one name, or a member named All and everyone, are refused rather than guessed. Old
+// clients send bare ids, which say nothing of where: they work for names only one member has.
 const ENDS_NAME=/^($|[\s,，。.!！?？:：;；、)）])/;
-const AMBIGUOUS_TARGET='兩位以上成員同名，或有成員名叫 All：請從 @ 選單重新選擇收件人。';
-const AMBIGUOUS_PLACE='同名的成員在開頭和內文都有點名，分不出要交給哪一位：內文改成不用 @ 點名，或先替成員改名。';
-function groupLeading(x,text,picked=[]){
+const AMBIGUOUS_TARGET='分不出要交給哪一位成員（同名、名稱開頭相同，或有成員名叫 All）：請從 @ 選單重新選擇收件人。';
+const PICK_GONE='選過的成員已離開或改名：請從 @ 選單重新選擇收件人。';
+const PICK_MAX=50;
+const PICK_FORM='點名的資料不完整：請重新整理頁面後，從 @ 選單重新選擇收件人。';
+// The picks, read whole before any is used. A list that is not one form (every pick {id, at,
+// title}, or old clients' bare ids, not both), longer than 50, or with a pick whose place is not a
+// whole number inside the text, is refused (400): never cut down to what parses and sent on. Two
+// picks on one place, or on places that overlap, say two things of one name and are refused (409),
+// whichever comes first. Each pick must still hold (pickHolds).
+// Old clients' bare ids say nothing of where: each must be a member still in the group, whose
+// name is written exactly once in the text and no other member has, so the place it was picked
+// for can only be that one. Anything else (renamed since, two of one name, its name written
+// twice) is refused rather than guessed. A name counts after the same separators the opening is
+// read with (space, comma, 、), so "@A，@B" is two names here as it is there.
+const namedOnce=title=>new RegExp('(^|[\\s,，、])@'+title.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'(?=$|[\\s,，。.!！?？:：;；、)）])','g');
+function readPicks(x,text,picked){
+ if(picked===undefined||picked===null)return {picks:[],bare:[]};
+ if(!Array.isArray(picked))throw error(PICK_FORM,400);
+ if(picked.length>PICK_MAX)throw error('一則訊息最多點名 50 次。',400);
+ const bare=picked.filter(i=>typeof i==='string'),objs=picked.filter(i=>i&&typeof i==='object'&&!Array.isArray(i));
+ if(bare.length+objs.length!==picked.length||(bare.length&&objs.length))throw error(PICK_FORM,400);
+ for(const p of objs)if(typeof p.id!=='string'||!p.id||typeof p.title!=='string'||!p.title||!Number.isInteger(p.at)||p.at<0||p.at>=text.length)throw error(PICK_FORM,400);
+ const picks=[...objs].sort((a,b)=>a.at-b.at);
+ for(let i=1;i<picks.length;i++)if(picks[i].at<picks[i-1].at+1+picks[i-1].title.length)throw error(AMBIGUOUS_TARGET,409);
+ for(const p of picks)if(!pickHolds(x,text,p))throw error(PICK_GONE,409);
+ if(new Set(bare).size!==bare.length||bare.some(i=>!i))throw error(PICK_FORM,400);
+ const members=groupMembers(x);
+ for(const i of bare){
+  if(i==='all')continue;
+  const m=members.find(c=>c.id===i);if(!m)throw error(PICK_GONE,409);
+  const times=(text.match(namedOnce(m.title))||[]).length;
+  if(!times)throw error(PICK_GONE,409);
+  if(times>1||members.some(c=>c.id!==m.id&&c.title===m.title))throw error(AMBIGUOUS_TARGET,409);
+ }
+ return {picks,bare};
+}
+const pickIds=read=>[...read.bare,...read.picks.map(p=>p.id)];
+// A pick still on its name: the text at its place is "@" and the title it was picked under, as a
+// whole name, and for a member, the member is still in the group under that title.
+function pickHolds(x,text,p){
+ if(p.at>0&&!/\s/.test(text[p.at-1]))return false;
+ const said=text.slice(p.at);
+ if(p.id==='all')return p.title.toLowerCase()==='all'&&/^@all/i.test(said)&&ENDS_NAME.test(said.slice(4));
+ const c=groupMembers(x).find(a=>a.id===p.id);
+ return !!c&&c.title===p.title&&said.startsWith('@'+c.title)&&ENDS_NAME.test(said.slice(c.title.length+1));
+}
+// read: what readPicks gave.
+function groupLeading(x,text,read){
  const members=groupMembers(x).sort((a,b)=>b.title.length-a.title.length);
- const chosen=Array.isArray(picked)?picked.filter(i=>typeof i==='string'):[];
- const out=[],used=new Set(),opened=new Map();let rest=text;
+ const {picks,bare}=read;
+ // A member named All (any case): "@all" typed by hand could be it or everyone.
+ const allNamed=members.some(c=>c.title.toLowerCase()==='all');
+ const out=[],hand=[],add=id=>{if(!out.includes(id))out.push(id);};let pos=0;
  for(;;){
-  rest=rest.replace(/^[\s,，、]+/,'');
-  const hit=members.find(c=>rest.startsWith('@'+c.title)&&ENDS_NAME.test(rest.slice(c.title.length+1)));
-  // "@All" opening a message: every member, unless a longer name starts with it, or a member is
-  // named All and was the one picked.
-  const all=/^@all(?=$|[\s,，。.!！?？:：;；、)）])/i.exec(rest);
-  if(all&&(!hit||hit.title.length<=3)){
-   const allMembers=members.filter(c=>c.title.toLowerCase()==='all');
-   const member=allMembers.find(c=>chosen.includes(c.id)&&!used.has(c.id));
-   if(member){used.add(member.id);if(!out.includes(member.id))out.push(member.id);}
-   else if(allMembers.length&&!chosen.includes('all'))throw error(AMBIGUOUS_TARGET,409);
-   else for(const c of members)if(!out.includes(c.id))out.push(c.id);
-   rest=rest.slice(4);continue;
+  pos+=(/^[\s,，、]+/.exec(text.slice(pos))||[''])[0].length;
+  const rest=text.slice(pos);
+  if(!rest.startsWith('@'))break;
+  const p=picks.find(q=>q.at===pos);
+  if(p){
+   if(p.id==='all'){for(const c of members)add(c.id);pos+=4;}
+   else{add(p.id);pos+=1+p.title.length;}
+   continue;
   }
-  if(!hit)break;
-  const same=members.filter(c=>c.title===hit.title);
-  let a=hit;
-  if(same.length>1){
-   // In the order they were picked, not the group's order.
-   a=chosen.map(i=>same.find(c=>c.id===i)).find(c=>c&&!used.has(c.id));
-   if(!a)throw error(AMBIGUOUS_TARGET,409);
-   opened.set(hit.title,(opened.get(hit.title)||0)+1);
-  }
-  used.add(a.id);
-  if(!out.includes(a.id))out.push(a.id);
-  rest=rest.slice(a.title.length+1);
+  // Typed by hand: only a name that can be read one way. Two members of one name, everyone and
+  // a member named All, in any case, or a name that begins another ("@Dev Ops": Dev, or Dev Ops)
+  // are refused. Old clients' bare ids must hold the member it is, or 'all' for everyone: the
+  // pick they made may have been for this place, and an opening name that is no member's now
+  // (renamed since) is refused too, rather than the message going to the lead.
+  const can=members.filter(c=>rest.startsWith('@'+c.title)&&ENDS_NAME.test(rest.slice(c.title.length+1)));
+  const all=/^@all(?=$|[\s,，。.!！?？:：;；、)）])/i.test(rest);
+  // With old clients' bare ids, an opening name that is no member's now, first or after others,
+  // after a comma or not, may be the one picked and renamed since: refused, never cut down to
+  // the names before it or given to the lead.
+  if(!can.length&&!all){if(bare.length)throw error(PICK_GONE,409);break;}
+  if(can.length+(all?1:0)>1||(all&&allNamed))throw error(AMBIGUOUS_TARGET,409);
+  const one=can[0];
+  if(bare.length&&!bare.includes(one?one.id:'all'))throw error(AMBIGUOUS_TARGET,409);
+  if(one){add(one.id);pos+=1+one.title.length;if(!hand.includes(one.id))hand.push(one.id);}
+  else{for(const c of members)add(c.id);pos+=4;if(!hand.includes('all'))hand.push('all');}
  }
- // A name two members share, opening the message: sent only when each time it is written was a
- // pick of its own, all of them at the opening. A name typed by hand, a pick left over from an
- // earlier choice, or the same name picked again later in the text cannot be told apart, so
- // nothing is guessed.
- for(const [title,n] of opened){
-  const picks=new Set(chosen.filter(i=>members.some(c=>c.id===i&&c.title===title))).size;
-  const written=(text.match(mentionOf(title))||[]).length;
-  if(picks!==written)throw error(AMBIGUOUS_TARGET,409);
-  if(written>n)throw error(AMBIGUOUS_PLACE,409);
- }
+ // Several bare ids say who was picked, not for which name: two members who swapped names since
+ // send the same text and ids, and one of the ids may have been for a name later in the text. They
+ // are taken only when they are the opening's names exactly, each read there and none left over;
+ // otherwise who it is for cannot be known, and it is refused for a new pick from the menu.
+ if(bare.length>1&&(bare.length!==hand.length||bare.some(i=>!hand.includes(i))))throw error(AMBIGUOUS_TARGET,409);
  return out;
 }
 function groupNamed(x,text){
@@ -1980,10 +2025,10 @@ function sendToGroup(owner,id,text,key,mentionIds,replyTo){
  // from the menu or written in full, is shown as a tag.
  // A pick from the menu that no longer fits, a member gone or renamed since, is refused: the
  // message is not sent to the lead, or anyone else, in its place.
- const memberList=groupMembers(x);
- for(const i of Array.isArray(mentionIds)?mentionIds.filter(i=>typeof i==='string'&&i!=='all'):[]){const mem=memberList.find(c=>c.id===i);if(!mem||!mentionOf(mem.title).test(text))throw error('選過的成員已離開或改名：請從 @ 選單重新選擇收件人。',409);}
- const picked=mentionsFor(owner,mentionIds,text).filter(m=>x.members.includes(m.id)).map(m=>m.id);
- const leading=groupLeading(x,text.trim(),mentionIds),all=[...new Set([...leading,...picked,...groupNamed(x,text.trim())])];
+ const said=text.trim();
+ const read=readPicks(x,said,mentionIds);
+ const picked=mentionsFor(owner,pickIds(read),said).filter(m=>x.members.includes(m.id)).map(m=>m.id);
+ const leading=groupLeading(x,said,read),all=[...new Set([...leading,...picked,...groupNamed(x,said)])];
  const named=leading,targets=named.length?named:[x.lead];
  // A reply to an earlier message of this group: kept only
  // when it names one shown there; an unknown one is dropped, not refused, as in an agent's chat.
@@ -2115,12 +2160,30 @@ function haltForGroup(c,x){
  save(c);
 }
 // A slash command for one member, run in its terminal from the group, and noted there.
-function commandInGroup(owner,id,agentId,text){
+// It is checked as the message it was written as would be (said, with its picks): the one member
+// the message opens with, picked or the only one of that name, and that member is agentId. Everyone,
+// an unsure name, or a member gone or renamed since is refused, never run in another's terminal.
+function commandInGroup(owner,id,agentId,text,said,picked){
  const x=groupFor(id,owner);
  const c=groupMembers(x).find(a=>a.id===agentId);if(!c)throw error('這位不是群聊成員',400);
+ if(typeof said!=='string')throw error('請重新整理頁面後再送出指令。',400);
+ const t=said.trim();
+ const read=readPicks(x,t,picked);
+ const leading=groupLeading(x,t,read),first=read.picks.find(p=>p.at===0);
+ if(leading.length!==1||leading[0]!==agentId||first?.id==='all'||!t.startsWith('@'+c.title+' ')||t.slice(c.title.length+2).trim()!==String(text||'').trim())throw error('指令只能交給一位明確選定的成員：請從 @ 選單重新選擇。',409);
  const command=runCommand(c,text);
  groupStore.addMessage(x,{role:'system',text:command.card?'登入卡片在 '+c.title+' 的聊天裡。':'在 '+c.title+' 的終端機執行：'+String(text).trim().slice(0,200)});groupStore.save();
  return groupView(x,true);
+}
+// Whether a group message the page is unsure of (its answer lost, the page reloaded since) was
+// stored: asked by its request id, in the asker's own group only. Messages past the group's
+// keeping (its newest 1000) are no longer known, so an old one reads as not sent.
+function groupRequestStatus(owner,id,key){
+ adminGroups(owner);
+ const x=groupFor(id,owner);
+ if(typeof key!=='string'||!/^[a-zA-Z0-9-]{8,80}$/.test(key))throw error('Missing request ID');
+ const m=x.messages.find(y=>y.requestId===key);
+ return m?{sent:true,messageId:m.id}:{sent:false};
 }
 function searchGroup(owner,id,query){const x=groupFor(id,owner);return searchIn([{id:x.id,title:x.name,messages:x.messages}],query);}
 // The owner's own words while the agent is in a turn. Claude Code marks a channel event that
@@ -5056,7 +5119,7 @@ try{reconcileGrants();}catch(e){console.error('granted reports:',e.message);}
 // attachments.thumbsDirectory, the next time the file list shows them.
 function dropOldThumbs(){for(const c of state.conversations){try{const old=path.join(attachments.directory(stateRoot,c),'thumbs');if(fs.lstatSync(old).isDirectory())fs.rmSync(old,{recursive:true,force:true});}catch{}}}
 try{dropOldThumbs();}catch(e){console.error('old stills:',e.message);}
-module.exports={LIMIT_LOOKS_MS,pollLost,resendUnreceived,monitorSample,DELIVERY_CHECK_MS,uploadMaxMb,uploadMaxBytes,shellTabsOn,directLinkOn,ownerIsActiveAdmin,restartByOwner,processesGone,channelOff,CHANNEL_OFF_GAP_MS,conversationFiles,removeSentFile,withoutPaths,shells,TERMINAL_KEEP_DAYS,attachTerminalFile,terminalFileAccess,mirrorTerminal,followSessionModel,claudeLimits,diagnosticReports:diagnostics,pendingDiagnosticNotifications:()=>diagnostics.pending(),markDiagnosticsNotified:ids=>{diagnostics.markNotified(ids);},CHECKLIST_RETENTION_CHOICES,checklistRetentionDays,loginShutdown:signal=>claudeLogin.shutdown(signal),loginView:()=>claudeLogin.view(),loginStart:()=>claudeLogin.start(),loginCode:text=>claudeLogin.code(text),loginCancel,loginResend,loginFailed,loginProven,reviveSilentChannels,peerLinkDigest,peerExchange,peerKey,peerLink,peerConfig,peerWidens,setPeerConfig,peerDraft,peerView,relaunchMarked,tmuxSocket,subagentList,runLimitResumes,runWrapUps,setWrapUp,mentionsFor,commandInGroup,groupList,reorderGroups,groupFor,groupView,createGroup,updateGroup,removeGroup,updateGroupChecklist,sendToGroup,searchGroup,deliverGroups,chooseTerminalOption,updateChecklist:(c,data,by)=>{const r=checklists.apply(c,data,by);save(c);return r;},syncAllRelays,scopeSettled,syncRelays,chaseReplies,RELAY_WAIT_MS,scheduleCheckList,schedulesFor,addSchedule,approveSchedule,updateSchedule,removeSchedule,rejectSchedule,runSchedules,runScheduleNow,testSchedule,SCHEDULE_WAIT_MS,pendingScheduleNotifications,markScheduleNotified,searchMessages,runCommand,commandsFor,setThreshold,setSubagents,applyAgentSubagents,applySubagentDefault,subagentEnv,setAutoCompact,applyAgentAutoCompact,profileRestartNeeds,applyAgentRestart,applyAutoCompactDefault,autoCompactEnv,AUTO_COMPACT_PRESETS,listPreferences,setListPreferences,setAvatar,clearAvatar,avatarLocation,AVATAR_MAX_BYTES,clearFullAccessFor,pendingReportNotifications,markReportsNotified,markReportsQueuing,markReportsDelivered,archiveFor,setAccessFor,accessReports:()=>reports.list().map(reportView),accessReport:id=>{const r=reports.get(id);if(!r)throw error('找不到這張報告單',404);return reportView(r);},resolvedFolder,decideReport,grantFromReport,dismissNotNeeded,dismissFormerlySelfResolved,grantAccess,reconcile,reconnect,purgeOwner,sweepRetention,stopAgentsOf,bridgeActions:()=>[...BRIDGE_ACTIONS],archivedList,restoreArchived,keepArchived,purgeArchived,archiveRetentionDays,RETENTION_MAX_DAYS,UNSENT_ATTACHMENT_HOURS,STALE_MS,STARTUP_SLOW_MS,STARTUP_LIMIT_MS,messageTranscript,importHistory,interrupt,sendNow,markViewing,markAllRead,isViewing,attachableFolders,MESSAGE_PAGE,updateProfile,reorder,pendingNotifications,getPreferences,setPreferences,decidePermission,confirmWorkspace,confirmChannel,compact,stateRoot,create,get,list,publicView,launch,stop,send,rotate,bridge,byToken,active,save,error};
+module.exports={LIMIT_LOOKS_MS,pollLost,resendUnreceived,monitorSample,DELIVERY_CHECK_MS,uploadMaxMb,uploadMaxBytes,shellTabsOn,directLinkOn,ownerIsActiveAdmin,restartByOwner,processesGone,channelOff,CHANNEL_OFF_GAP_MS,conversationFiles,removeSentFile,withoutPaths,shells,TERMINAL_KEEP_DAYS,attachTerminalFile,terminalFileAccess,mirrorTerminal,followSessionModel,claudeLimits,diagnosticReports:diagnostics,pendingDiagnosticNotifications:()=>diagnostics.pending(),markDiagnosticsNotified:ids=>{diagnostics.markNotified(ids);},CHECKLIST_RETENTION_CHOICES,checklistRetentionDays,loginShutdown:signal=>claudeLogin.shutdown(signal),loginView:()=>claudeLogin.view(),loginStart:()=>claudeLogin.start(),loginCode:text=>claudeLogin.code(text),loginCancel,loginResend,loginFailed,loginProven,reviveSilentChannels,peerLinkDigest,peerExchange,peerKey,peerLink,peerConfig,peerWidens,setPeerConfig,peerDraft,peerView,relaunchMarked,tmuxSocket,subagentList,runLimitResumes,runWrapUps,setWrapUp,mentionsFor,commandInGroup,groupList,reorderGroups,groupFor,groupView,createGroup,updateGroup,removeGroup,updateGroupChecklist,sendToGroup,searchGroup,groupRequestStatus,deliverGroups,chooseTerminalOption,updateChecklist:(c,data,by)=>{const r=checklists.apply(c,data,by);save(c);return r;},syncAllRelays,scopeSettled,syncRelays,chaseReplies,RELAY_WAIT_MS,scheduleCheckList,schedulesFor,addSchedule,approveSchedule,updateSchedule,removeSchedule,rejectSchedule,runSchedules,runScheduleNow,testSchedule,SCHEDULE_WAIT_MS,pendingScheduleNotifications,markScheduleNotified,searchMessages,runCommand,commandsFor,setThreshold,setSubagents,applyAgentSubagents,applySubagentDefault,subagentEnv,setAutoCompact,applyAgentAutoCompact,profileRestartNeeds,applyAgentRestart,applyAutoCompactDefault,autoCompactEnv,AUTO_COMPACT_PRESETS,listPreferences,setListPreferences,setAvatar,clearAvatar,avatarLocation,AVATAR_MAX_BYTES,clearFullAccessFor,pendingReportNotifications,markReportsNotified,markReportsQueuing,markReportsDelivered,archiveFor,setAccessFor,accessReports:()=>reports.list().map(reportView),accessReport:id=>{const r=reports.get(id);if(!r)throw error('找不到這張報告單',404);return reportView(r);},resolvedFolder,decideReport,grantFromReport,dismissNotNeeded,dismissFormerlySelfResolved,grantAccess,reconcile,reconnect,purgeOwner,sweepRetention,stopAgentsOf,bridgeActions:()=>[...BRIDGE_ACTIONS],archivedList,restoreArchived,keepArchived,purgeArchived,archiveRetentionDays,RETENTION_MAX_DAYS,UNSENT_ATTACHMENT_HOURS,STALE_MS,STARTUP_SLOW_MS,STARTUP_LIMIT_MS,messageTranscript,importHistory,interrupt,sendNow,markViewing,markAllRead,isViewing,attachableFolders,MESSAGE_PAGE,updateProfile,reorder,pendingNotifications,getPreferences,setPreferences,decidePermission,confirmWorkspace,confirmChannel,compact,stateRoot,create,get,list,publicView,launch,stop,send,rotate,bridge,byToken,active,save,error};
 
 // Account deletion checks the agents an account actually has running.
 module.exports.lifecycleInventory=async()=>({sources:[{provider:"claude",providerLabel:"Claude Code",ok:true}],schedules:state.conversations.filter(c=>!['stopped','error'].includes(active(c).phase)).map(c=>({id:c.id,ownerUserId:c.owner,provider:"claude",status:active(c).phase,running:active(c).phase==="busy"}))});

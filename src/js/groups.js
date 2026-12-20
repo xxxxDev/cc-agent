@@ -44,6 +44,9 @@ export async function sendToGroup(id, text, mentions = [], replyTo = null, reque
   if (room.value?.id === id) place(r);
   return r;
 }
+// Whether a message sent with this request id was stored: {sent, messageId}.
+export const groupRequestStatus = (id, key) => api('/groups/' + encodeURIComponent(id) + '/requests/' + encodeURIComponent(key));
 export async function changeGroupChecklist(id, body) { const r = await api('/groups/' + encodeURIComponent(id) + '/checklist', {method: 'POST', body: JSON.stringify(body)}); if (room.value?.id === id) place(r); return r; }
 export const searchGroup = (id, q) => api('/groups/' + encodeURIComponent(id) + '/search', {method: 'POST', body: JSON.stringify({q})});
-export async function commandInGroup(id, agentId, command) { const r = await api('/groups/' + encodeURIComponent(id) + '/command', {method: 'POST', body: JSON.stringify({agentId, command})}); if (room.value?.id === id) place(r); return r; }
+// text and mentions: the message the command was written in, which the server checks it against.
+export async function commandInGroup(id, agentId, command, text, mentions = []) { const r = await api('/groups/' + encodeURIComponent(id) + '/command', {method: 'POST', body: JSON.stringify({agentId, command, text, mentions})}); if (room.value?.id === id) place(r); return r; }
