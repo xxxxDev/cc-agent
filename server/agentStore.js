@@ -4863,7 +4863,7 @@ function runScriptStage(x,now){
   scriptsRunning++;const token=pr.since;
   const url=x.feed.url;
   require('./feeds').check(url,x.feedSeen)
-   .then(r=>({ok:true,json:feedResult(r),seen:r.seen,title:r.title}),e=>({ok:false,error:e.message}))
+   .then(r=>{r=feedThatFits(r,x);return {ok:true,json:feedResult(r),seen:r.seen,title:r.title};},e=>({ok:false,error:e.message}))
    .then(r=>{
     // What was read counts as seen once it reaches the agent (deliverSchedule), so a
     // run the agent never took sends it again; and only for the feed that was read.
@@ -4902,6 +4902,20 @@ function runScriptStage(x,now){
 // What a script found: nothing new (or the same key as last time) ends the run;
 // a new result is pushed to the owner, or handed to the agent with the result.
 // A feed's new entries, in the shape a script's result has.
+// The entries of one run as the agent's message lists them, and those of them that fit its
+// length: an entry cut off would be counted as handed over without being read, so it is left for
+// the next run instead, and not counted as seen.
+const FEED_TEXT_MAX=12000;
+const feedItemLines=(items,w)=>items.map((i,n)=>`${n+1}. ${i.title||w.untitled}${i.date?w.date(i.date):''}\n   ${i.link||''}${i.summary?'\n   '+i.summary:''}`).join('\n').replace(/```/g,'` ` `');
+function feedThatFits(r,x){
+ if(r.items.length<2)return r;
+ const w=FEED_WORDS[ownerLanguage(x.owner)];
+ let n=r.items.length;
+ while(n>1&&feedItemLines(r.items.slice(0,n),w).length>FEED_TEXT_MAX)n--;
+ if(n===r.items.length)return r;
+ const items=r.items.slice(0,n);
+ return {...r,items,seen:r.firstRun?r.seen:require('./feeds').seenAfter(x.feedSeen,items,r.feedIds||[])};
+}
 function feedResult(r){
  if(!r.items.length)return {new:false,summary:'沒有新文章'};
  return {new:true,key:createHash('sha256').update(r.items.map(i=>i.id).join('\n')).digest('hex').slice(0,40),title:r.title,summary:r.items.length+' 篇新文章',items:r.items};
@@ -4933,9 +4947,9 @@ function handleScriptJson(x,at,j){
  if(j.new!==true||(key!==null&&key===x.lastKey)){scheduleEnd(x,at,'nothing',summary||(j.new===true?'與上次相同':'沒有新結果'));return;}
  if(x.feed&&Array.isArray(j.items)){
   const w=FEED_WORDS[ownerLanguage(x.owner)];
-  const items=j.items.map((i,n)=>`${n+1}. ${i.title||w.untitled}${i.date?w.date(i.date):''}\n   ${i.link||''}${i.summary?'\n   '+i.summary:''}`).join('\n').replace(/```/g,'` ` `');
+  const items=feedItemLines(j.items,w);
   const feedName=String(j.title||'').replace(/```/g,'` ` `').slice(0,200);
-  const text=(x.prompt||w.instruction)+'\n\n'+w.label(x.name)+'\n```\n'+(feedName?w.source+feedName+'\n\n':'')+items.slice(0,12000)+'\n```';
+  const text=(x.prompt||w.instruction)+'\n\n'+w.label(x.name)+'\n```\n'+(feedName?w.source+feedName+'\n\n':'')+items.slice(0,FEED_TEXT_MAX)+'\n```';
   scheduleRun(x,{pendingRun:{...x.pendingRun,scriptRunning:undefined,text,key}});
   if(lastOwnerActive)try{runSchedules({ownerActive:lastOwnerActive,only:id});}catch(e){console.error('schedule '+id+':',e.message);}
   return;

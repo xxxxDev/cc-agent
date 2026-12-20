@@ -172,14 +172,25 @@ function parse(xml) {
   return { title, items };
 }
 
+// What counts as seen once `handed` reaches the agent. A first run (no list yet) takes the whole
+// feed as it stands, so the entries already there are not handed over later as new. After that,
+// only what was handed over is added: entries past this run's limit stay unseen for the next run.
+// Ids still in the feed are kept ahead of older ones when the list is cut.
+function seenAfter(seen, handed, feedIds) {
+  if (!seen) return [...new Set(feedIds)].slice(0, SEEN_KEPT);
+  const inFeed = new Set(feedIds), had = [...new Set(seen)];
+  return [...new Set([...handed.map((i) => i.id), ...had.filter((id) => inFeed.has(id)), ...had.filter((id) => !inFeed.has(id))])].slice(0, SEEN_KEPT);
+}
+
 // One run: what is new since `seen` (the ids handed over before). The first run
 // hands over the newest few, so a new subscription shows it works.
 async function check(url, seen) {
   const feed = parse(await download(url));
-  const known = new Set(seen || []);
-  const fresh = seen ? feed.items.filter((i) => !known.has(i.id)).slice(0, MAX_NEW) : feed.items.slice(0, FIRST_RUN);
-  const nextSeen = [...new Set([...feed.items.map((i) => i.id), ...(seen || [])])].slice(0, SEEN_KEPT);
-  return { title: feed.title, items: fresh, total: feed.items.length, seen: nextSeen };
+  const known = new Set(seen || []), once = new Set();
+  const unseen = feed.items.filter((i) => !known.has(i.id) && !once.has(i.id) && once.add(i.id));
+  const fresh = seen ? unseen.slice(0, MAX_NEW) : feed.items.slice(0, FIRST_RUN);
+  const feedIds = feed.items.map((i) => i.id);
+  return { title: feed.title, items: fresh, total: feed.items.length, feedIds, firstRun: !seen, seen: seenAfter(seen, fresh, feedIds) };
 }
 
-module.exports = { urlOf, parse, check, privateAddress, io, MAX_NEW, FIRST_RUN };
+module.exports = { urlOf, parse, check, seenAfter, privateAddress, io, MAX_NEW, FIRST_RUN, SEEN_KEPT };
