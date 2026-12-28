@@ -72,7 +72,12 @@ else
     # At most 64 MiB copied: a larger event is not kept, only counted in large.count.
     { printf '%s' "$d"; head -c $((67108865 - SMALL - 1)); } >"$tmp" 2>/dev/null; cat >/dev/null 2>&1
     if [ "$(wc -c <"$tmp" 2>/dev/null)" -gt 67108864 ] 2>/dev/null; then rm -f "$tmp" 2>/dev/null; full "$1" || printf x >>"$1/large.count" 2>/dev/null; exit 0; fi
-  else { printf '%s' "$d"; head -c $((262144 - SMALL - 1)); } >"$tmp" 2>/dev/null; cat >/dev/null 2>&1; fi
+  else
+    # The rest is read only on the way out, once what is kept is in place: the end of the input
+    # may never be seen (macOS can miss waking a read for it), and the time limit then ends this.
+    { printf '%s' "$d"; head -c $((262144 - SMALL - 1)); } >"$tmp" 2>/dev/null
+    trap 'cat >/dev/null 2>&1' 0
+  fi
   if [ "$2" != pd ] && ! grep -q -F -e "$M" "$tmp" 2>/dev/null; then rm -f "$tmp" 2>/dev/null; exit 0; fi
   if full "$1"; then rm -f "$tmp" 2>/dev/null; exit 0; fi
   if [ "$2" = ids ]; then

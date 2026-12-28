@@ -102,16 +102,18 @@ function readLockOnce(filename) {
 // The pid a lock file names and its inode, or null when it is gone. A lock is made with
 // O_EXCL before its pid is written, so one read empty (or naming no pid) may be another
 // process's lock a moment old: it is read again every BUSY_WAIT_MS for UNREADABLE_AFTER_MS
-// (by the clock: a sleep can run long). One that still names no pid then (or is not a
-// regular file) is refused: nobody can say it is stale. The error names the file. Past
-// the take's deadline it stops as busy instead.
+// (by the clock: a sleep can run long), and once more after that: a process held up between
+// a read and the clock does not judge by a read made too early. One that still names no pid
+// then (or is not a regular file) is refused: nobody can say it is stale. The error names
+// the file. Past the take's deadline it stops as busy instead.
 const UNREADABLE_AFTER_MS = 200;
 function readLock(filename, deadline = Infinity) {
   const unreadableAt = Date.now() + UNREADABLE_AFTER_MS;
   for (;;) {
+    const last = Date.now() >= unreadableAt;
     const lock = readLockOnce(filename);
     if (!lock || lock.pid !== null) return lock;
-    if (Date.now() >= unreadableAt) throw unreadable(filename);
+    if (last) throw unreadable(filename);
     checkDeadline(deadline);
     sleep(BUSY_WAIT_MS);
   }
