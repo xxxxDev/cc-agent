@@ -1,9 +1,33 @@
 import MarkdownIt from 'markdown-it';
 
+// Chinese, Japanese and Korean text has no spaces around bold. CommonMark takes a ** between a
+// punctuation mark and a letter for an opening or closing one only by the space beside it, so
+// `**注意：**文字` or `共**5%**左右` kept its asterisks. Next to such a character the rule for
+// letters holds instead; text with none of them reads as before, and so does `_`.
+const CJK = /[\p{Script=Han}\p{Script=Bopomofo}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff00-\uffef]/u;
+function cjkEmphasis(md) {
+  const {isWhiteSpace, isPunctChar, isMdAsciiPunct} = md.utils;
+  const space = c => isWhiteSpace(c.codePointAt(0));
+  const mark = c => !CJK.test(c) && (isMdAsciiPunct(c.codePointAt(0)) || isPunctChar(c));
+  // Whether a run of * can open (or, with the two sides swapped, close) emphasis.
+  const opens = (outside, inside) => !space(inside) && (!mark(inside) || space(outside) || mark(outside) || CJK.test(outside));
+  md.inline.State = class extends md.inline.State {
+    scanDelims(start, canSplitWord) {
+      const run = super.scanDelims(start, canSplitWord);
+      if (this.src[start] !== '*') return run;
+      const before = [...this.src.slice(Math.max(0, start - 2), start)].pop() || ' ';
+      const after = [...this.src.slice(start + run.length, start + run.length + 2)][0] || ' ';
+      if (!CJK.test(before) && !CJK.test(after)) return run;
+      return {...run, can_open: opens(before, after), can_close: opens(after, before)};
+    }
+  };
+}
+
 // Model output is untrusted: raw HTML and remote image loading are disabled.
 function configure() {
   const md = new MarkdownIt({html: false, linkify: true, breaks: true});
   md.disable('image');
+  cjkEmphasis(md);
   // A wide table scrolls sideways in its own box rather than widening the bubble.
   // Not F7's `data-table` class: that is F7's list-style data table, with 48 px rows
   // and a small grey header, which is what markdown tables used to look like. A code
