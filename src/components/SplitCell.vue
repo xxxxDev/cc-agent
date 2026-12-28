@@ -80,7 +80,7 @@
    </div>
   </aside>
   <aside v-else-if="sidePanel==='profile'" class="split-side" aria-label="Agent Profile">
-   <header class="pp-head"><f7-link icon-only icon-f7="xmark" :aria-label="ct('關閉 Agent Profile')" @click="agent.cell.closeProfile()"/><div class="pp-title">Agent Profile</div><f7-link v-if="isAdmin" icon-only icon-f7="floppy_disk" class="profile-save" :class="{disabled:agent.cell.profileSaving.value||!agent.cell.profileDirty.value||!agent.cell.profileDraft.value?.title?.trim()}" :aria-label="ct('保存 Agent Profile')" @click="!agent.cell.profileSaving.value&&agent.cell.profileDirty.value&&agent.cell.profileDraft.value?.title?.trim()&&agent.cell.saveProfile()"/><span v-else class="pp-spacer"/></header>
+   <header class="pp-head"><f7-link icon-only icon-f7="xmark" :aria-label="ct('關閉 Agent Profile')" @click="agent.cell.closeProfile()"/><div class="pp-title">Agent Profile</div><f7-link v-if="manages(detail)" icon-only icon-f7="floppy_disk" class="profile-save" :class="{disabled:agent.cell.profileSaving.value||!agent.cell.profileDirty.value||!agent.cell.profileDraft.value?.title?.trim()}" :aria-label="ct('保存 Agent Profile')" @click="!agent.cell.profileSaving.value&&agent.cell.profileDirty.value&&agent.cell.profileDraft.value?.title?.trim()&&agent.cell.saveProfile()"/><span v-else class="pp-spacer"/></header>
    <div class="pp-body"><AgentProfilePanel v-if="agent.cell.profileDraft.value" :key="conversationId" @trace-start="$emit('close-panel')"/></div>
   </aside>
   <div v-else-if="sidePanel==='inspector'" class="split-side split-side-inspector">
@@ -124,7 +124,7 @@ import {inSections} from '../js/agentSections.js';
 import {listGroups} from '../js/agentPreferences.js';
 import {groups as chatGroups} from '../js/groups.js';
 import {useCellAgent} from '../js/cellAgent.js';
-import {currentUser} from '../js/auth.js';
+import {currentUser,manages} from '../js/auth.js';
 import {f7} from 'framework7-vue';
 
 const props=defineProps({conversationId:{type:String,required:true},terminal:Boolean,panel:{type:String,default:null}});

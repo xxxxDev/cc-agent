@@ -5,10 +5,12 @@
     </f7-navbar>
 
     <!-- Grouped as Agent, System and Account. -->
+    <template v-if="agentsOn()">
     <f7-block-title>{{ t('sectionAgent') }}</f7-block-title>
     <f7-list inset class="cc-settings-list">
       <f7-list-item :title="ct('Agents 自動排序')" class="auto-sort"><template #media><f7-icon f7="arrow_up_arrow_down"/></template><template #after><label class="toggle"><input type="checkbox" :aria-label="ct('Agents 自動排序')" :checked="autoSort" @change="saveAutoSort($event.target.checked)"/><span class="toggle-icon"></span></label></template></f7-list-item>
     </f7-list>
+    </template>
 
     <f7-block-title>{{ t('sectionSystem') }}</f7-block-title>
     <f7-list inset class="cc-settings-list">
@@ -58,7 +60,7 @@
 
     <f7-block-title>{{ t('sectionAccount') }}</f7-block-title>
     <f7-list inset class="cc-settings-list">
-      <f7-list-item :title="currentUser?.name || currentUser?.username" :after="currentUser?.role">
+      <f7-list-item :title="currentUser?.name || currentUser?.username" :after="accountRole(currentUser)">
         <template #media><f7-icon f7="person_crop_circle" /></template>
       </f7-list-item>
       <f7-list-item link no-chevron :title="t('displayName')" :after="currentUser?.name" @click.prevent="editName">
@@ -99,7 +101,8 @@ const {theme,setTheme}=useTheme();
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { f7 } from 'framework7-vue';
 import { t, lang, setLang } from '../js/i18n.js';
-import { currentUser, updateCurrentUser, logout } from '../js/auth.js';
+import { currentUser, updateCurrentUser, logout, agentsOn } from '../js/auth.js';
+import { accountRole } from '../js/roles-store.js';
 import {
   loadPushState,
   enablePush,

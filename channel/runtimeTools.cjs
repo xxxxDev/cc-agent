@@ -105,30 +105,31 @@ function extraProtected({ env = process.env, home = os.homedir() } = {}) {
   return String(env.CC_AGENT_PROTECTED_PATHS || '').split(path.delimiter).filter((p) => p && path.isAbsolute(p)).map(norm).filter((p) => !tooBroad(p, home));
 }
 
-// A path as the disk knows it, for comparing one with another: its deepest existing
-// folder resolved through links with the disk's own spelling (realpathSync.native),
-// the rest appended, then folded. macOS volumes ignore case, so /USERS/ME/.local/bin
-// is ~/.local/bin and must compare as one. Folding
-// on a case-sensitive volume only makes a check refuse more, never less.
-function canonical(value, hops = 0) {
+// Where a path really is: its deepest existing folder resolved through links with the
+// disk's own spelling (realpathSync.native), the rest appended as written.
+function located(value, hops = 0) {
   let cursor = path.resolve(String(value)); const tail = [];
   for (;;) {
-    try { return path.join(fs.realpathSync.native(cursor), ...tail).normalize('NFKC').toLowerCase(); } catch {
+    try { return path.join(fs.realpathSync.native(cursor), ...tail); } catch {
       // A link whose target does not exist yet is followed by hand: it names where the
       // folder will be once it does.
       try {
         if (hops < 40 && fs.lstatSync(cursor).isSymbolicLink()) {
           const target = fs.readlinkSync(cursor);
           // A relative target is read from the link's real folder, not its spelling.
-          return canonical(path.join(path.isAbsolute(target) ? target : path.join(canonical(path.dirname(cursor), hops + 1), target), ...tail), hops + 1);
+          return located(path.join(path.isAbsolute(target) ? target : path.join(located(path.dirname(cursor), hops + 1), target), ...tail), hops + 1);
         }
       } catch { /* not there at all */ }
-      if (cursor === path.dirname(cursor)) return path.resolve(String(value)).normalize('NFKC').toLowerCase();
+      if (cursor === path.dirname(cursor)) return path.resolve(String(value));
       tail.unshift(path.basename(cursor)); cursor = path.dirname(cursor);
     }
   }
 }
+// The same folded, for comparing one with another. macOS volumes ignore case, so
+// /USERS/ME/.local/bin is ~/.local/bin and must compare as one. Folding on a
+// case-sensitive volume only makes a check refuse more, never less.
+const canonical = (value) => located(value).normalize('NFKC').toLowerCase();
 // Whether a path is a folder or lies inside it, both compared as the disk knows them.
 const inside = (file, dir) => { const f = canonical(file), d = canonical(dir); return f === d || f.startsWith(d.endsWith(path.sep) ? d : d + path.sep); };
 
-module.exports = { cleanPath, resolveOnPath, toolRoots, toolReadRoots, extraProtected, tooBroad, canonical, inside };
+module.exports = { cleanPath, resolveOnPath, toolRoots, toolReadRoots, extraProtected, tooBroad, located, canonical, inside };

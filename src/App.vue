@@ -133,7 +133,7 @@
         <div v-if="workspace.directOpening.value && active === 'view-chat'" class="direct-cover" aria-hidden="true"><f7-preloader :size="28"/></div>
         <f7-view v-if="isAdmin" id="view-terminal" tab :tab-active="active === 'view-terminal'" url="/terminal-hosts/" />
         <f7-view v-if="isAdmin" id="view-groups" tab :tab-active="active === 'view-groups'" url="/groups/" />
-        <f7-view id="view-schedules" tab :tab-active="active === 'view-schedules'" url="/schedules/" />
+        <f7-view v-if="agentsOn()" id="view-schedules" tab :tab-active="active === 'view-schedules'" url="/schedules/" />
         <f7-view id="view-settings" tab :tab-active="active === 'view-settings'" url="/settings/" />
         <f7-view v-if="isAdmin" id="view-admin" tab :tab-active="active === 'view-admin'" url="/admin/" />
       </f7-views>
@@ -155,7 +155,7 @@ import LoginPage from './pages/LoginPage.vue';
 import RecordingBadge from './components/RecordingBadge.vue';
 import { clearKeyboardTrace } from './js/keyboardDiagnostics.js';
 import { t } from './js/i18n.js';
-import { api, authLoading, currentUser, verifyAuth, signedInByQr, connectionTrouble } from './js/auth.js';
+import { api, authLoading, currentUser, verifyAuth, signedInByQr, connectionTrouble, agentsOn } from './js/auth.js';
 import { createPresenceHeartbeat } from './js/presence-heartbeat.js';
 import { resubscribeIfRotated, setPushAccount } from './js/push.js';
 import { activeTab, setActiveTab } from './js/tab-session.js';
@@ -231,10 +231,10 @@ function useInBrowser() {
 // (Appearance): until then they open from Agents and Settings (js/agentsSide.js,
 // js/settingsSide.js).
 const ALL_TABS = [
-  { id: 'view-chat', labelKey: 'tabChat', icon: 'chat_bubble_2_fill', iconClass: 'f7-icons' },
+  { id: 'view-chat', labelKey: 'tabChat', icon: 'chat_bubble_2_fill', iconClass: 'f7-icons', agents: true },
   // Group chats, beside Agents and apart from them, an admin's.
   { id: GROUPS_TAB, labelKey: 'tabGroups', icon: 'person_3_fill', iconClass: 'f7-icons', admin: true, when: groupsTab },
-  { id: 'view-schedules', labelKey: 'tabSchedules', icon: 'calendar', iconClass: 'f7-icons' },
+  { id: 'view-schedules', labelKey: 'tabSchedules', icon: 'calendar', iconClass: 'f7-icons', agents: true },
   // This computer's and other machines' terminals and files, an admin's, between Schedules and Settings.
   { id: 'view-terminal', labelKey: 'tabTerminal', svg: TERMINAL_ICON, admin: true },
   { id: 'view-settings', labelKey: 'tabSettings', icon: 'gear_alt_fill', iconClass: 'f7-icons' },
@@ -263,7 +263,7 @@ async function askWhoIAm() {
 if (authChannel) authChannel.onmessage = (e) => { if (!!e.data?.signedIn !== !!currentUser.value) askWhoIAm(); };
 if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !currentUser.value && !authLoading.value) askWhoIAm(); });
 // The Settings and Agents tabs stand for the side they show or open on: the view a tap leads to.
-const tabs = computed(() => ALL_TABS.filter((tb) => (!tb.admin || isAdmin.value) && (!tb.when || tb.when.value)).map((tb) => ({ ...tb, key: tb.id, id: tb.id === SETTINGS_TAB ? settingsSide() : tb.id === AGENTS_TAB ? agentsSide() : tb.id })));
+const tabs = computed(() => ALL_TABS.filter((tb) => (!tb.admin || isAdmin.value) && (!tb.agents || agentsOn()) && (!tb.when || tb.when.value)).map((tb) => ({ ...tb, key: tb.id, id: tb.id === SETTINGS_TAB ? settingsSide() : tb.id === AGENTS_TAB ? agentsSide() : tb.id })));
 
 // Shared across pages so navigation never leaves the App-level highlight behind.
 const active = activeTab;
@@ -321,9 +321,9 @@ const presenceHeartbeat = createPresenceHeartbeat({
 
 // Someone who is not an admin never stays on an admin's tab, whether it was remembered
 // from an admin's session in this browser or named by an address; from the Admin side of
-// Settings they are on Settings.
+// Settings they are on Settings. Someone whose role has no agents has Settings alone.
 const ADMIN_VIEWS = ['view-admin', 'view-groups', 'view-terminal'];
-const allowedTab = (tab, user) => user.role === 'admin' || !ADMIN_VIEWS.includes(tab) ? tab : tab === 'view-admin' ? SETTINGS_TAB : 'view-chat';
+const allowedTab = (tab, user) => !agentsOn(user) ? SETTINGS_TAB : user.role === 'admin' || !ADMIN_VIEWS.includes(tab) ? tab : tab === 'view-admin' ? SETTINGS_TAB : 'view-chat';
 watch([currentUser, activeTab], ([user, tab]) => {
   if (user && allowedTab(tab, user) !== tab) setActiveTab(allowedTab(tab, user));
 }, { immediate: true });
@@ -380,7 +380,7 @@ watch(currentUser, (user) => {
   pendingScreen = null;
   const stack = screen && !(screen.admin && user.role !== 'admin') ? screen.stack : [];
   // An address naming an admin's page opens the Agents list for anyone else.
-  if (screen) setActiveTab(allowedTab(screen.tab, user) === screen.tab ? screen.tab : 'view-chat');
+  if (screen) setActiveTab(allowedTab(screen.tab, user) === screen.tab ? screen.tab : allowedTab('view-chat', user));
   // The page opens the schedule a proposal's notification named once it has it.
   if (screen?.schedule) scheduleFocus.value = screen.schedule;
   nextTick(() => whenRouter(activeTab.value, async (router) => {

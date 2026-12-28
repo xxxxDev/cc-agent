@@ -5,10 +5,10 @@
   <f7-navbar><f7-nav-left><f7-link icon-only icon-f7="xmark" :class="{disabled:busy}" :aria-label="ct('關閉')" @click="!busy&&requestCloseNew()"/></f7-nav-left><f7-nav-title>{{ct('新增 agent')}}</f7-nav-title><f7-nav-right><f7-link icon-only icon-f7="checkmark_alt" class="agent-create-go" :class="{disabled:busy||!newProfile.title.trim()}" :aria-label="ct('建立 Agent')" :title="ct('建立 Agent')" @click="!busy&&newProfile.title.trim()&&create()"/></f7-nav-right></f7-navbar>
   <!-- Measured, so that on a computer the sheet is as tall as what it holds. -->
   <div ref="newBody" class="agent-create-body">
-  <AgentProfileFields v-if="newOpen" v-model="newProfile" :collapsed="false" :admin="user?.role==='admin'" :show-access="user?.role==='admin'" :allow-full="personal"/>
+  <AgentProfileFields v-if="newOpen" v-model="newProfile" :collapsed="false" :admin="personal" :limits="personal?null:user?.permissions" :show-access="true" :allow-full="personal"/>
   <!-- An admin only: carry on an existing local Claude session (the server refuses anyone else). -->
   <f7-list v-if="personal" inset strong-ios class="resume-session" :title="ct('只有管理員能用。填入本機 Claude session 的 ID，這個 Agent 會接著那段對話繼續；那個 session 不要同時在別的地方執行。')"><f7-list-input :label="ct('接續既有 session')" :value="newProfile.resumeSessionId||''" @update:value="newProfile={...newProfile,resumeSessionId:String($event).trim()}" :placeholder="ct('Claude session ID（選填）')" autocapitalize="off" autocorrect="off" spellcheck="false"/></f7-list>
-  <f7-list inset strong-ios class="start-later" :title="ct('接續既有 session 時，那個 session 還開著就先不要啟動；之後在 Agent Profile 按啟動。')"><f7-list-item :title="ct('建立後先不啟動')"><template #after><label class="toggle"><input type="checkbox" :aria-label="ct('建立後先不啟動')" :checked="newProfile.start===false" @change="newProfile={...newProfile,start:$event.target.checked?false:undefined}"/><span class="toggle-icon"></span></label></template></f7-list-item></f7-list>
+  <f7-list v-if="personal" inset strong-ios class="start-later" :title="ct('接續既有 session 時，那個 session 還開著就先不要啟動；之後在 Agent Profile 按啟動。')"><f7-list-item :title="ct('建立後先不啟動')"><template #after><label class="toggle"><input type="checkbox" :aria-label="ct('建立後先不啟動')" :checked="newProfile.start===false" @change="newProfile={...newProfile,start:$event.target.checked?false:undefined}"/><span class="toggle-icon"></span></label></template></f7-list-item></f7-list>
   <!-- A session's own JSON fills the sheet;
        folded and last, since it is optional. -->
   <template v-if="user?.role==='admin'">
@@ -22,7 +22,7 @@
   </div>
  </f7-page></f7-view></f7-popup>
 
-  <f7-popup ref="infoPopup" :opened="infoOpen" :close-by-backdrop-click="false" :swipe-to-close="sheetSwipe" :push="sheetSwipe" @popup:closed="infoOpen=false" class="conversation-info" :class="{'sheet-swipe':sheetSwipe}"><div v-if="sheetSwipe" class="sheet-grabber" aria-hidden="true"/><f7-view><f7-page><f7-navbar><f7-nav-left><f7-link icon-only icon-f7="xmark" :aria-label="ct('關閉對話資訊')" @click="closeProfile()"/></f7-nav-left><f7-nav-title>{{'Agent Profile'}}</f7-nav-title><f7-nav-right><!-- Save without scrolling to the button at the end. --><f7-link v-if="user?.role==='admin'" icon-only icon-f7="floppy_disk" class="profile-save" :class="{disabled:profileSaving||!profileDirty||!profileDraft?.title?.trim()}" :aria-label="ct('保存 Agent Profile')" @click="!profileSaving&&profileDirty&&profileDraft?.title?.trim()&&saveProfile()"/></f7-nav-right></f7-navbar>
+  <f7-popup ref="infoPopup" :opened="infoOpen" :close-by-backdrop-click="false" :swipe-to-close="sheetSwipe" :push="sheetSwipe" @popup:closed="infoOpen=false" class="conversation-info" :class="{'sheet-swipe':sheetSwipe}"><div v-if="sheetSwipe" class="sheet-grabber" aria-hidden="true"/><f7-view><f7-page><f7-navbar><f7-nav-left><f7-link icon-only icon-f7="xmark" :aria-label="ct('關閉對話資訊')" @click="closeProfile()"/></f7-nav-left><f7-nav-title>{{'Agent Profile'}}</f7-nav-title><f7-nav-right><!-- Save without scrolling to the button at the end. --><f7-link v-if="manages(detail)" icon-only icon-f7="floppy_disk" class="profile-save" :class="{disabled:profileSaving||!profileDirty||!profileDraft?.title?.trim()}" :aria-label="ct('保存 Agent Profile')" @click="!profileSaving&&profileDirty&&profileDraft?.title?.trim()&&saveProfile()"/></f7-nav-right></f7-navbar>
    <AgentProfilePanel v-if="infoOpen" @trace-start="infoOpen=false"/>
   </f7-page></f7-view></f7-popup>
 <!-- Searching this conversation, from the search
@@ -49,7 +49,7 @@
    <ContextUsagePanel v-if="usagePopupOpen" :usage="detail?.contextUsage" :agent="detail"/>
   </f7-page></f7-view></f7-popup>
 <!-- A row's right-click menu in the Agents list: pin or unpin first, for every account's own
-       agents, then an admin's rename and delete. -->
+       agents, then rename and delete for an admin and for one they made themselves. -->
 <GlassDropdown :open="!!menuConversation" :point="menuPoint" :items="rowMenuItems" @close="menuConversation=null" @select="menuAction"/></template>
 <script>
 import AgentProfileFields from "./AgentProfileFields.vue";
@@ -64,7 +64,7 @@ export default {components:{GlassDropdown,AgentProfileFields,AgentProfilePanel,M
  // Its items are fixed as it opens, so they stay as they were while it fades out after a choice.
  const rowMenuItems=ref([]);
  watch(()=>w.menuConversation.value,c=>{if(!c)return;const pinned=w.isPinned(c.id);
-  rowMenuItems.value=[{value:'pin',label:ct(pinned?'取消釘選':'釘選'),f7:pinned?'pin_slash':'pin'},...(w.user.value?.role==='admin'?[{value:'rename',label:ct('重新命名'),f7:'pencil'},{value:'remove',label:ct('刪除'),f7:'trash',danger:true}]:[])];},{immediate:true,flush:'sync'});
+  rowMenuItems.value=[{value:'pin',label:ct(pinned?'取消釘選':'釘選'),f7:pinned?'pin_slash':'pin'},...(w.manages(c)?[{value:'rename',label:ct('重新命名'),f7:'pencil'},{value:'remove',label:ct('刪除'),f7:'trash',danger:true}]:[])];},{immediate:true,flush:'sync'});
  const personal=computed(()=>w.user.value?.role==="admin");
  // A server that cannot fence an agent (Windows: Claude Code has no sandbox there, see
  // channel/platform.cjs) would refuse a scoped one at its first start. An admin's new agent

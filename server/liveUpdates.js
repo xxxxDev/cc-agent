@@ -5,6 +5,7 @@ const {WebSocketServer}=require('ws');
 const jwt=require('jsonwebtoken');
 const {resolveLivePrincipal}=require('./services/livePrincipal');
 const {audit}=require('./services/audit');
+const roles=require('./services/roles');
 // The page learns that something changed from this socket instead of asking every
 // 1.2 s. It carries no conversation data: it says
 // "changed", and the page fetches what it shows through the same authenticated API
@@ -101,7 +102,7 @@ function installLiveUpdates(server,{
       }
       if(msg.type==='rtc-close'){ws.rtc?.close();ws.rtc=null;return;}
       if(msg.type!=='view')return ws.close();
-      const id=typeof msg.id==='string'&&UUID.test(msg.id)?msg.id:null;
+      const id=typeof msg.id==='string'&&UUID.test(msg.id)&&roles.agentsOf(ws.owner)!=='off'?msg.id:null;
       // A conversation, or one of the owner's group chats.
       let group=false;
       if(id){try{agents.get(id,ws.owner);}catch{try{agents.groupFor(id,ws.owner);group=true;}catch{ws.viewing=null;return;}}}
@@ -120,10 +121,12 @@ function installLiveUpdates(server,{
  // What the page would see: the same views its fetches return. Only compared, never sent.
  // Worked out once a tick for each person and conversation, however many sockets share them.
  const snapshot=(ws,memo)=>{
+  // What the account may do counts too, so a changed role is news; without agents nothing else is.
+  const may=roles.forAccount(ws.owner);if(may?.agents===false)return digest([may]);
   const key=ws.owner+':'+(ws.viewing||'');
   if(memo.has(key))return memo.get(key);
   // The list's groups count too: a new or renamed group, empty or not, is news.
-  if(!memo.has(ws.owner))memo.set(ws.owner,[agents.list(ws.owner),agents.listPreferences(ws.owner),agents.groupList(ws.owner),agents.peerLinkDigest?.()]);
+  if(!memo.has(ws.owner))memo.set(ws.owner,[may,agents.list(ws.owner),agents.listPreferences(ws.owner),agents.groupList(ws.owner),agents.peerLinkDigest?.()]);
   let detail=null;
   if(ws.viewing){try{detail=ws.viewingGroup?agents.groupView(agents.groupFor(ws.viewing,ws.owner),true):agents.publicView(agents.get(ws.viewing,ws.owner),true);}catch{ws.viewing=null;}}
   const value=digest([memo.get(ws.owner),detail]);memo.set(key,value);return value;

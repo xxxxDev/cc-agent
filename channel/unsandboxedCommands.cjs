@@ -182,13 +182,12 @@ function inspect(entry, { home = os.homedir(), uid = process.getuid?.(), writabl
 const sh = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 // workspace: the agent's own folder, named to the program as CC_AGENT_WORKSPACE: a program that reads or writes files the agent names keeps to it,
 // since running in its own folder would put those files beside its code.
-function wrapper(run, { home, tmp, execPath = process.execPath, label = '', workspace = '' }) {
+// Nothing of whose agent it is goes in: a name with a line break would be a command of this script.
+function wrapper(run, { home, tmp, execPath = process.execPath, workspace = '' }) {
   const PATH = [path.dirname(execPath), '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(':');
-  // A line break in an agent's name would end the comment and start a command.
-  const plain = (v) => String(v).replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ');
   return [
     '#!/bin/sh',
-    `# Written by CC Agent at launch${label ? ` (${plain(label)})` : ''}: runs ${plain(run.program)} outside the sandbox, in its own`,
+    `# Written by CC Agent at launch: runs ${run.program} outside the sandbox, in its own`,
     '# folder, with a cleared environment. Changes here are overwritten at the next launch.',
     ...(run.args ? [] : ['[ "$#" -eq 0 ] || { echo "This program takes no arguments." >&2; exit 2; }']),
     `cd ${sh(run.folder)} || exit 1`,

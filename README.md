@@ -145,7 +145,7 @@ Locked out? On the computer CC Agent runs on, `node scripts/sign-in-rescue.mjs t
 This is an open-source base. It does one thing well: it runs Claude Code agents for a person or a small team. It is meant to be extended:
 
 - **Other models.** Add launchers for other agent runtimes or model APIs next to native Claude Code.
-- **Teams.** Build on the existing admin and member accounts with your own roles, per-user isolation and permissions.
+- **Teams.** Build on the existing accounts and custom roles with your own permissions and per-user isolation.
 - **Your own integrations.** Connect agents to the tools your work runs on through MCP servers, schedules and background scripts.
 
 Most of the product's own values (storage keys, labels, settings) live in `server/siteConfig.js`, `src/js/productConfig.js` and `public/push-config.js`. To rebrand it fully, also change the icons in `public/`, the name in `index.html`, the PWA manifest in `vite.config.js` and `public/reset-sw.html`, and the product name where it appears in interface text.

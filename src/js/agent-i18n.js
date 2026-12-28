@@ -1222,6 +1222,56 @@ const english = {
 "外部對話":"Outside chat",
 "已刪除的檔案：":"Deleted file: ",
 "這個對話還沒有檔案。你或 agent 傳的檔案都會列在這裡。":"No files in this conversation yet. Files you or the agent send are listed here.",
+// Roles.
+"新增角色":"Add role",
+"角色名稱":"Role name",
+"角色名稱，最多 30 個字":"Role name, up to 30 characters",
+"admin 和 user 是固定的。新增的角色一開始和 user 一樣，點進去可以調整它能做的事，再到「管理使用者」把角色給帳號。":"admin and user are fixed. A new role starts out the same as user: open it to set what it allows, then give it to accounts in Manage Users.",
+"可以管理所有設定、帳號和 Agent":"Manages every setting, account and agent",
+"使用管理員建立的 Agent":"Uses the agents an admin made",
+"使用這個角色的帳號":"Accounts with this role",
+"使用 Agent":"Use agents",
+"關閉後，這個角色的帳號只看得到設定頁；他們執行中的 Agent 會停止，排程也不會執行。":"Off, accounts with this role see only Settings; their running agents stop and their schedules do not run.",
+"自己新增 Agent":"Add their own agents",
+"可以新增、修改、刪除自己建立的 Agent，每人最多 20 個。管理員建立的仍然由管理員調整。":"They can add, change and delete agents of their own, up to 20 each. Agents an admin made stay the admin's to change.",
+"排程直接生效":"Schedules start at once",
+"Agent 提出的排程只要沒有超出它自己的範圍，不用等管理員核准。RSS 和內建檢查仍然要核准。":"A schedule an agent proposes within its own scope does not wait for an admin. RSS feeds and built-in checks still do.",
+"查看 Claude 用量":"See Claude usage",
+"看得到這台電腦 Claude 訂閱的用量。":"They see how much of this computer's Claude subscription is used.",
+"可以選的模型":"Models to choose from",
+"和 user 一樣":"Same as user",
+"自己新增的 Agent 能選的模型。Agent 已經在用的模型會保留，直到換掉為止。":"The models for agents they add. A model an agent already runs stays until it is changed.",
+"存取範圍上限":"Scope limit",
+"自己新增的 Agent 最多能開放到這裡；都不填就是只有 Agent 自己的工作區。資料夾只能整個選用，不能只選裡面的一個；可以寫入的資料夾裡也不能再列另一個。*.example.com 包含它的所有子網域。勾選的 MCP 以這台電腦擁有者的身分執行。":"The most an agent they add may be given; empty means its own workspace alone. A folder is taken whole, never just one inside it, and one they may write cannot hold another listed here. *.example.com includes all of its subdomains. A ticked MCP server runs as the owner of this computer.",
+"保存範圍上限":"Save scope limit",
+"刪除角色":"Delete role",
+"刪除這個角色？":"Delete this role?",
+"這個角色已經不在了。":"This role is gone.",
+"關閉使用 Agent？":"Turn agents off?",
+"用這個角色的帳號會立刻看不到 Agent，他們執行中的 Agent 會停止。":"Accounts with this role stop seeing their agents at once, and those running are stopped.",
+"至少要選一個模型。":"Choose at least one model.",
+"請輸入角色名稱":"Enter a role name",
+"角色名稱最多 30 個字":"A role name is at most 30 characters",
+"角色名稱不能有標記、控制字元或看不見的字元":"A role name cannot contain markup, control or invisible characters",
+"角色名稱至少要有一個文字或數字":"A role name needs a letter or a digit",
+"這個名稱看起來像 admin 或 user，這兩個角色是固定的":"This name looks like admin or user, which are fixed",
+"已經有同名的角色":"There is already a role with this name",
+"還有帳號是這個角色，請先把他們改成其他角色再刪除。":"Some accounts still have this role; give them another one before deleting it.",
+"這個角色可以寫入的資料夾裡還列了另一個資料夾，請改成彼此不重疊的資料夾。":"One of the role's folders is inside another it may write; list folders that do not overlap.",
+"這個資料夾在另一個已開放寫入的資料夾裡面，能寫入外層的 Agent 可以把它換成連結。請改為開通外層那個資料夾，或選不在它裡面的資料夾；確定要這樣開放時，可以在 Agent 設定裡直接調整範圍：":"This folder is inside another one already open for writing, and an agent that may write the outer one could put a link in its place. Grant the outer folder instead, or use one outside it; if you do want this, set the scope directly in the agent's profile:",
+"這個資料夾裡面有另一個已開放寫入的資料夾，這個 Agent 可以把它換成連結。請改為開通裡面那個資料夾，或選不重疊的資料夾；確定要這樣開放時，可以在 Agent 設定裡直接調整範圍：":"This folder holds another one already open for writing, and this agent could put a link in its place. Grant the inner folder instead, or use one that does not overlap; if you do want this, set the scope directly in the agent's profile:",
+"名稱只能有一行，不能有換行或控制字元":"A name is one line, without line breaks or control characters",
+"角色資料現在讀不到，請檢查伺服器上的角色檔案。":"The roles cannot be read right now; check the roles file on the server.",
+"角色已保存，但有 Agent 沒有停下來。再保存一次會重試，或手動停止它們。":"The role is saved, but some agents did not stop. Saving again tries once more, or stop them by hand:",
+"最多只能開放你的角色允許的：":"At most what your role allows: ",
+"這超出你的角色允許的範圍。":"This is more than your role allows.",
+"這個帳號的角色不能使用 Agent。":"This account's role cannot use agents.",
+"Agent 由管理員建立。":"Agents are made by an admin.",
+"Agent 設定由管理員調整。":"An admin changes this agent's settings.",
+"Agent 由管理員刪除。":"An admin deletes this agent.",
+"這些設定只有管理員能用":"Only an admin can use these settings",
+"自己建立的 Agent 最多 20 個，請先刪除不用的":"You can have at most 20 agents of your own; delete ones you no longer need first",
+"這個資料夾和另一個 Agent 的設定衝突，請聯絡 CC Agent 管理員。":"This folder conflicts with another agent's settings; please contact your CC Agent admin.",
 "會永久刪除這個檔案，無法復原。對話裡的訊息會顯示它已刪除。":"This deletes the file for good and cannot be undone. Its message will show it was deleted."
 };
 // {product} in a text is the product's name (productConfig.js), so the account and
@@ -1274,6 +1324,10 @@ export function backgroundLine({subagents, commands, task, command = '', seconds
 // A search that found more than it lists.
 export function searchTotal(total, shown) {return lang.value==='zh-TW'?`共 ${total} 則，只列出最新的 ${shown} 則`:`${total} found, the newest ${shown} shown`;}
 export function generation(n) {return lang.value==='zh-TW'?`第 ${n} 代`:`Generation ${n}`;}
+// How many accounts have a role; nothing for none.
+export function accountsLabel(n) {return !n?'':lang.value==='zh-TW'?`${n} 個帳號`:`${n} ${n===1?'account':'accounts'}`;}
+// A role's narrower or wider scope limit, and the running agents that still have the old one.
+export function waitingAgents(n) {return lang.value==='zh-TW'?`${n} 個執行中的 Agent 還在用舊的範圍，重新啟動後才會換成新的。`:n===1?'1 running agent keeps its old scope until it is restarted.':`${n} running agents keep their old scope until they are restarted.`;}
 export function compactCount(n) {return lang.value==='zh-TW'?`${n} 次`:`${n} ${Number(n)===1?'compaction':'compactions'}`;}
 // The handoff policy as Settings shows it: 0 is never handing off automatically.
 export function handoffCount(n) {return lang.value==='zh-TW'?`${n} 則`:`${n} ${Number(n)===1?'message':'messages'}`;}

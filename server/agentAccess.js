@@ -55,7 +55,7 @@ function folder(value) {
   // Each folder is written into the agent's CLAUDE.md and scope notice, one to a line in
   // backticks: a line break or a backtick in a name would end it and let the rest read
   // as instructions. Control characters likewise.
-  if (/[\x00-\x1f\x7f`]/.test(raw)) throw fail('A folder name cannot contain a line break, a control character or a backtick');
+  if (/[\p{Cc}\p{Zl}\p{Zp}`]/u.test(raw)) throw fail('A folder name cannot contain a line break, a control character or a backtick');
   const home = raw.startsWith('~');
   const rest = path.posix.normalize(home ? `/${raw.slice(1)}` : raw).replace(/\/+$/, '');
   if (!home && !rest) throw fail('The whole disk cannot be granted');
@@ -155,6 +155,44 @@ function of(conversation) {
   try { return normalize(conversation?.access); } catch { return normalize({}); }
 }
 
+// Whether one website of a list takes a name in, itself perhaps a wildcard: *.example.org
+// takes in www.example.org and *.www.example.org, never example.org or a wider wildcard.
+const covers = (domains, name) => domains.some((d) => name === d || (d.startsWith('*.') && name.replace(/^\*/, '').endsWith(d.slice(1))));
+
+// What of a scope lies within a role's limit (services/roles.js), whose folders are stored
+// as the disk has them. A folder must be one the role lists, judged by where it really is now
+// and given back as the role has it. One inside it is refused: another agent of theirs that may
+// write there could put a link in its place after this look and before the agent starts.
+// added: what an admin granted on top (agentStore.planGrant), a folder by where it really was
+// then: it stands while it is still there, and is left out once a link leads elsewhere.
+// Excluded folders only take away. Full access and programs outside the sandbox are never
+// within a limit. lost takes what was left out.
+function capped(access, limit, added, lost = []) {
+  const keep = (kind, entries, find) => [...new Set((entries || []).map((entry) => {
+    const stands = added?.[kind]?.includes(entry) && (kind === 'domains' || runtimeTools.located(absolute(entry)) === entry);
+    const kept = stands ? entry : find(entry);
+    if (kept === undefined) lost.push(entry);
+    return kept;
+  }).filter((kept) => kept !== undefined))];
+  const among = (folders) => (entry) => { const at = runtimeTools.located(absolute(entry)); return folders.find((f) => f === at); };
+  const allow = keep('allow', access.allow, among(limit.allow));
+  const readOnly = keep('readOnly', access.readOnly, among([...limit.allow, ...limit.readOnly]));
+  const domains = keep('domains', access.domains, (d) => (covers(limit.domains, d) ? d : undefined));
+  const mcp = keep('mcp', access.mcp, (m) => (limit.mcp.includes(m) ? m : undefined));
+  if (access.full) lost.push('full');
+  if (access.unsandboxed) lost.push('unsandboxed');
+  return { allow, exclude: access.exclude, ...(readOnly.length ? { readOnly } : {}), domains, ...(mcp.length ? { mcp } : {}) };
+}
+
+// Whether a scope a member sends asks for a folder neither its role (none: no limit it may set
+// one within) nor the agent's scope now holds. Asked before anything looks at the folder itself,
+// so what is on this computer outside the role answers the same whether it is there or not.
+function beyond(input, limit, held) {
+  const list = (v) => (Array.isArray(v) ? v : []).filter((e) => String(e ?? '').trim()).map(folder);
+  const known = [...held.allow, ...(held.readOnly || [])], folders = limit ? [...limit.allow, ...limit.readOnly] : [];
+  return [...list(input?.allow), ...list(input?.readOnly)].some((f) => !known.includes(f) && !folders.includes(runtimeTools.located(absolute(f))));
+}
+
 const same = (a, b) => JSON.stringify(normalize(a)) === JSON.stringify(normalize(b));
 
-module.exports = { normalize, of, same, allowedFolder, website, mcpServer, protectedRoots, absolute, within, LIMIT };
+module.exports = { normalize, of, same, covers, capped, beyond, allowedFolder, website, mcpServer, protectedRoots, absolute, within, LIMIT };

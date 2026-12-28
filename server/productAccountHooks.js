@@ -12,8 +12,24 @@ const hostsOff = (userId, opts) => { try { require('./hostTerminal').shared().ac
 module.exports = {
   // An account made: its own project folder, when those are on (server/accountFolders.js).
   onCreated(userId, username) { require('./accountFolders').ensure(username, userId); },
-  // An admin made a member: a member keeps no full-access agent.
-  onDemoted(userId) { hostsOff(userId); return agents().clearFullAccessFor(userId); },
+  // An admin made a member, or a member given another role: a member keeps no full-access
+  // agent, and one whose role has no agents none running. Stopped before the rest is started
+  // again under the new rules.
+  onDemoted(userId) {
+    hostsOff(userId);
+    const off = this.onAgentsLost(userId);
+    const r = agents().clearFullAccessFor(userId);
+    return off.failed.length ? { ...r, failed: [...off.failed, ...(r?.failed || [])] } : r;
+  },
+  // Its role may not use agents: they stop as a disabled account's do. One whose role cannot
+  // be read now keeps them: nothing reaches them meanwhile (agentStore assertAgentsOn).
+  onAgentsLost(userId) {
+    let off = false;
+    try { off = require('./services/roles').forAccount(userId)?.agents === false; } catch (e) { console.error('role of an account:', e.message); }
+    return off ? agents().stopAgentsOf(userId, { noRole: true }) : { stopped: [], failed: [] };
+  },
+  // How many running agents of these accounts keep an older scope until they start again.
+  scopeWaits(userIds, before, after) { return agents().scopeWaits(userIds, before, after); },
   // An account read back as disabled or deleted: everything of its own that runs
   // stops. Returns {stopped: ids, failed: [{id, title}]}: the audit lines, and the
   // agents the admin is told to stop by hand.

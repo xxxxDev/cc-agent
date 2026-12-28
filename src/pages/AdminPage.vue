@@ -75,6 +75,7 @@
       <f7-list-item link :title="t('manageUsers')" @click.prevent="goUsers">
         <template #media><f7-icon f7="person_2" /></template>
       </f7-list-item>
+      <f7-list-item link class="roles-row" :title="ct('角色')" @click.prevent="goRoles"><template #media><f7-icon f7="person_crop_circle_badge_checkmark"/></template></f7-list-item>
       <f7-list-item link class="security-row" :title="ct('登入防禦')" @click.prevent="goSecurity"><template #media><f7-icon f7="shield_lefthalf_fill"/></template></f7-list-item>
     </f7-list>
 
@@ -324,6 +325,10 @@ function goReports() {
 function goNavButtons(){f7.views.get('#view-admin').router.navigate('/nav-buttons/');}
 function goDiagnostics() {
   f7.views.get('#view-admin').router.navigate('/diagnostic-reports/');
+}
+
+function goRoles() {
+  f7.views.get('#view-admin').router.navigate('/roles/');
 }
 
 function goUsers() {

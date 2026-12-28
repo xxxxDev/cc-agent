@@ -1,5 +1,7 @@
 const agents=require('./agentStore');
 const attachments=require('./attachments');
+const roles=require('./services/roles');
+const agentProfile=require('./agentProfile');
 const express=require('express');
 const {verifyToken}=require('./middlewares/authMiddleware');
 const {jsonBodyErrorHandler}=require('./middlewares/requestGuards');const {DIAGNOSTIC_REPORTS_PATH}=require('./diagnosticReports');
@@ -27,7 +29,16 @@ app.all('/bridge/:id/:action',(req,res,next)=>{try{
 }catch(e){next(e);}});
 
 };
-exports.installAgentRoutes=app=>{app.use('/api/conversations',verifyToken);app.use('/api/groups',verifyToken);app.use('/api/preferences',verifyToken);
+exports.installAgentRoutes=app=>{app.use('/api/groups',verifyToken);app.use('/api/preferences',verifyToken);
+// An account whose role has no agents (services/roles.js) gets an empty list and is refused
+// everything else here, whatever its sign-in began with. All that is not an admin's alone is
+// named: conversations with their messages and files, the list's order, schedules, diagnostics.
+app.use(['/api/conversations','/api/agent-list','/api/schedules',DIAGNOSTIC_REPORTS_PATH],verifyToken,(req,res,next)=>{try{
+ req.may=roles.forAccount(req.userId);
+ if(req.may?.agents!==false)return next();
+ if(req.baseUrl==='/api/conversations'&&req.path==='/'&&req.method==='GET')return res.json({conversations:[],permissions:req.may});
+ res.status(403).json({message:'這個帳號的角色不能使用 Agent。',code:'ROLE_NO_AGENTS'});
+}catch(e){next(e);}});
 const adminOnly=(req,res,next)=>req.role==='admin'?next():res.status(403).json({message:'Admin only'});
 // The peer link (docs/PEER-LINK.md): pairing this machine with another, and an
 // agent opened to it. Whatever widens it asks for the admin's password and code again;
@@ -66,11 +77,10 @@ app.post('/api/conversations/:id/peer-draft/:messageId',adminOnly,(req,res,next)
 app.use('/api/groups',adminOnly);
 app.use('/api/preferences',adminOnly);
 app.get('/api/preferences',(req,res)=>res.json(agents.getPreferences(req.userId)));
-// How one's own Agents list is ordered: everyone's own choice, not an admin setting.
-app.use('/api/agent-list',verifyToken);
-// The host's Claude subscription usage, for an admin (claudeUsage.js).
+// The host's Claude subscription usage, for an admin and who a role lets see it (claudeUsage.js).
+const usageViewer=(req,res,next)=>{try{if(req.role==='admin'||roles.forAccount(req.userId)?.claudeUsage)return next();res.status(403).json({message:'Admin only'});}catch(e){next(e);}};
 const claudeUsage=require('./claudeUsage').create({ratioFile:require('node:path').join(agents.stateRoot,'claude-usage-ratio.json'),keepFile:require('node:path').join(agents.stateRoot,'claude-usage-last.json'),live:()=>agents.claudeLimits(),loginFailed:()=>agents.loginFailed()});
-app.get('/api/claude-usage',verifyToken,adminOnly,async(req,res,next)=>{try{
+app.get('/api/claude-usage',verifyToken,usageViewer,async(req,res,next)=>{try{
  res.set('Cache-Control','private, no-store');const answer=await claudeUsage({fresh:req.query.fresh==='1'});
  if(!answer.error&&!answer.stale)agents.loginProven(answer.checkedAt);
  res.json(answer);
@@ -93,6 +103,7 @@ app.post('/api/claude-login/cancel',verifyToken,adminOnly,(req,res,next)=>{try{r
 const macSleep=require('./macSleep').create({audit:(...a)=>{try{require('./services/audit').audit(...a);}catch{}}});
 app.get('/api/mac-sleep',verifyToken,adminOnly,async(req,res,next)=>{try{res.set('Cache-Control','private, no-store');res.json(await macSleep.status());}catch(e){next(e);}});
 app.put('/api/mac-sleep',verifyToken,adminOnly,async(req,res,next)=>{try{res.set('Cache-Control','private, no-store');res.json(await macSleep.set(req.body?.on,{userId:req.userId,name:req.username}));}catch(e){next(e);}});
+// How one's own Agents list is ordered: everyone's own choice, not an admin setting.
 app.get('/api/agent-list',(req,res)=>res.json(agents.listPreferences(req.userId)));
 // Schedules: everyone sees their own agents'
 // schedules, an admin every agent's; only an admin adds, approves or changes one.
@@ -178,7 +189,8 @@ app.get('/api/diagnostic-reports/:id',...reviewer,async(req,res,next)=>{try{res.
 app.post('/api/diagnostic-reports/:id/status',...reviewer,async(req,res,next)=>{try{diag.setStatus(req.params.id,req.body?.status,req.username);res.json((await fromNamed([diag.get(req.params.id)]))[0]);}catch(e){next(e);}});
 app.delete('/api/diagnostic-reports/:id',...reviewer,(req,res,next)=>{try{const r=diag.remove(req.params.id);auditDiag({action:'delete',id:r.id,by:req.userId,from:r.from,agent:r.conversationId});res.json({ok:true});}catch(e){next(e);}});
 }
-app.get('/api/conversations',(req,res)=>res.json({conversations:agents.list(req.userId)}));
+// permissions: what the account may do now, so an open page follows a changed role; null for an admin.
+app.get('/api/conversations',(req,res)=>res.json({conversations:agents.list(req.userId),permissions:req.may}));
 // Deleted agents, which only an admin can delete:
 // the list with when each is purged, restoring one to the Agents list, and
 // keeping one past the retention setting.
@@ -217,7 +229,7 @@ app.get('/api/agent-admin/users/:uid/agents',...adminOnlyChain,account(false),(r
 app.post('/api/agent-admin/users/:uid/agents/:cid/archive',...adminOnlyChain,account(false),(req,res,next)=>{try{agents.archiveFor(req.params.uid,req.params.cid);res.json({conversations:agents.list(req.params.uid)});}catch(e){next(e);}});
 // Setting any agent's scope outright: how a grant is narrowed or taken back.
 app.put('/api/agent-admin/users/:uid/agents/:cid/access',...adminOnlyChain,account(false),(req,res,next)=>{try{agents.setAccessFor(req.params.uid,req.params.cid,req.body?.access,req.role);res.json({conversations:agents.list(req.params.uid)});}catch(e){next(e);}});
-app.post('/api/conversations',(req,res,next)=>{try{if(req.role!=='admin')throw agents.error('Agent 由管理員建立。',403);if(req.body.threshold!==undefined&&req.role!=='admin')throw agents.error('Admin only',403);if(req.body.resumeSessionId&&req.role!=='admin')throw agents.error('只有管理者可匯入本機 Claude session。',403);const c=agents.create(req.userId,req.body,req.role);
+app.post('/api/conversations',(req,res,next)=>{try{const c=req.role==='admin'?agents.create(req.userId,req.body,req.role):agents.createOwn(req.userId,req.body);
  // start:false makes the agent without running it: a session carried over can be created while it is still open
  // elsewhere and started later, from the profile.
  if(req.body.start!==false)agents.launch(c);
@@ -381,8 +393,10 @@ app.get('/api/preferences/terminal-theme',(req,res,next)=>{terminalTheme().then(
 app.post('/api/conversations/:id/:action',(req,res,next)=>{try{
  const c=agents.get(req.params.id,req.userId);
  // A member's Agent Profile is read-only: the admin who set the agent up owns its
- // name, instructions, memory and scope.
- if(['profile','rename','memory'].includes(req.params.action)&&req.role!=='admin')throw agents.error('Agent 設定由管理員調整。',403);
+ // name, instructions, memory and scope. One they made themselves is theirs, while their
+ // role lets them make agents.
+ const manages=req.role==='admin'||agents.mayManage(c);
+ if(['profile','rename','memory'].includes(req.params.action)&&!manages)throw agents.error('Agent 設定由管理員調整。',403);
  let extra={};
  switch(req.params.action){
  // A change of model, effort or scope relaunches a live Claude: waiting on its
@@ -400,8 +414,8 @@ app.post('/api/conversations/:id/:action',(req,res,next)=>{try{
  case 'compact':agents.compact(c);break;
  case 'wrap-up':{if(req.role!=='admin')throw agents.error('Admin only',403);agents.setWrapUp(c,req.body.wrapUp);break;}
  case 'threshold':{if(req.role!=='admin')throw agents.error('Admin only',403);agents.setThreshold(c,req.body.threshold===null?null:req.body.threshold);break;}
- case 'rename':if(typeof req.body.title!=='string'||!req.body.title.trim()||req.body.title.trim().length>80||!require('./agentProfile').oneLine(req.body.title))throw agents.error('主題需為 1–80 字');c.title=req.body.title.trim();c.profileVersion=(c.profileVersion||0)+1;c.updatedAt=new Date().toISOString();agents.save();break;
- case 'archive':if(req.role!=='admin')throw agents.error('Agent 由管理員刪除。',403);agents.stop(c);try{agents.shells.closeAll(c);}catch(e){console.error('shells at archive:',e.message);}c.archived=true;c.archivedAt=new Date().toISOString();agents.save(c);break;
+ case 'rename':c.title=agentProfile.titleOf(req.body.title);c.profileVersion=(c.profileVersion||0)+1;c.updatedAt=new Date().toISOString();agents.save();break;
+ case 'archive':if(!manages)throw agents.error('Agent 由管理員刪除。',403);agents.stop(c);try{agents.shells.closeAll(c);}catch(e){console.error('shells at archive:',e.message);}c.archived=true;c.archivedAt=new Date().toISOString();agents.save(c);break;
  case 'interrupt':agents.interrupt(c);break;
  // 立即送出: keys into the agent's terminal, which is an admin's.
  case 'send-now':if(req.role!=='admin')throw agents.error('Admin only',403);agents.sendNow(c);break;

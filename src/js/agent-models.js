@@ -43,5 +43,6 @@ export const SOURCES = {
 // not choose it, so a demoted admin sees what their agent actually runs on rather
 // than a select silently showing something else. The server allows the same.
 const withCurrent = (list, current) => list.includes(current) || !current ? list : [...list, current];
-export const models = (admin, current) => withCurrent(admin ? claudeModels.value.admin : claudeModels.value.member, /^claude-/.test(current || '') ? current : null);
+// own: the models a role lists, in place of a member's usual ones.
+export const models = (admin, current, own) => withCurrent(admin ? claudeModels.value.admin : own || claudeModels.value.member, /^claude-/.test(current || '') ? current : null);
 export const efforts = (admin, current) => withCurrent(admin ? ADMIN_EFFORTS : MEMBER_EFFORTS, current);

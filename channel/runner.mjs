@@ -135,7 +135,9 @@ const sharedTmp=['/tmp/claude','/private/tmp/claude',`/tmp/claude-${uid}`,`/priv
 // a --add-dir folder's .claude/ at launch (enabledPlugins among them), so an agent
 // that could write there could switch on a plugin installed for the owner, which
 // runs outside the sandbox, at its next start. Bash can write there unless it
-// is denied; Claude guards only the workspace's own .claude/ by itself.
+// is denied; Claude guards only the workspace's own .claude/ by itself. The same rule holds the
+// folder itself in place: the sandbox denies moving or removing what is above a denied path, so
+// an agent cannot put a link where its folder was. Every writable folder needs it.
 const configDirs=allowDirs.map(d=>path.join(d,'.claude'));
 // Full access (server/agentAccess.js): no scope at
 // all. Bypass mode without the sandbox, like the host user's own terminal and on the
@@ -175,7 +177,7 @@ if(!full&&Array.isArray(access.unsandboxed)&&access.unsandboxed.length){
    return !problem;
   }).map((x,i)=>{
    const file=path.join(wrapperDir,`${i+1}.sh`);
-   writeFresh(file,unsandboxedCommands.wrapper(x.run,{home:homeDir,tmp:wrapperTmp,label:config.profile?.title||config.conversationId||'',workspace:config.cwd}));fs.chmodSync(file,0o700);
+   writeFresh(file,unsandboxedCommands.wrapper(x.run,{home:homeDir,tmp:wrapperTmp,workspace:config.cwd}));fs.chmodSync(file,0o700);
    return {...x,file,command:x.run.args?`${file}:*`:file};
   });
  }
@@ -420,8 +422,10 @@ const prompt='Initialize this private web session. First use ToolSearch to disco
 // once its channel polls. An agent whose first message then never arrived starts with the turn.
 const startTurn=config.quietStart===true?[]:['--',prompt];
 // The session is shown under the agent's own name in the terminal, rather than a
-// title Claude Code makes up from whatever the first task was and keeps after it.
-const nameArgs=typeof config.profile?.title==='string'&&config.profile.title.trim()?['--name',config.profile.title.trim().slice(0,80)]:[];
+// title Claude Code makes up from whatever the first task was and keeps after it. Without the
+// dashes it may begin with, so it cannot be read as an option.
+const shownName=typeof config.profile?.title==='string'?config.profile.title.replace(/^[-\s]+/,'').trim().slice(0,80):'';
+const nameArgs=shownName?['--name',shownName]:[];
 // Both access modes use the native CLI with an explicit Claude model and effort.
 const ownerArgs=[...nameArgs,'--model',config.model||'claude-sonnet-5-6','--effort',config.effort||'high',...(resumed?['--resume',config.sessionId]:['--session-id',config.sessionId]),'--mcp-config',mcpFile,'--dangerously-load-development-channels','server:executive','--dangerously-skip-permissions','--allowedTools','ToolSearch','mcp__executive__bootstrap','mcp__executive__ready','mcp__executive__reply','mcp__executive__post','mcp__executive__group_post','mcp__executive__checklists','mcp__executive__checklist','mcp__executive__remember','mcp__executive__describe','mcp__executive__history',...versionedToolNames(config),
  '--plugin-dir',hooksPlugin,...startTurn];

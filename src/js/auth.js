@@ -11,6 +11,14 @@ export const authError = ref(null);
 export const connectionTrouble = ref(false);
 
 export const isAuthenticated = computed(() => Boolean(currentUser.value));
+// What the account's role lets it do (server/services/roles.js), for what the page shows;
+// the server asks for itself each time. An admin has no permissions field: everything.
+const isAdmin = computed(() => currentUser.value?.role === 'admin');
+export const agentsOn = (user = currentUser.value) => user?.permissions?.agents !== false;
+export const mayCreate = computed(() => isAdmin.value || Boolean(agentsOn() && currentUser.value?.permissions?.create));
+// Whether this agent's name, profile and deletion are theirs: any for an admin, the ones
+// they made for someone whose role lets them make agents.
+export const manages = (agent) => isAdmin.value || Boolean(mayCreate.value && agent?.selfMade);
 
 // The account this device last saw signed in (the server's public fields only: id, name,
 // role, language and the like, no token), so a start with no network opens the app instead

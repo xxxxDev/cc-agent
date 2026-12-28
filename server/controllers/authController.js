@@ -14,6 +14,7 @@ const { hashSessionToken } = require('../services/sessionTokens');
 const { compactQuietly } = require('../services/compactQuietly');
 const { isHttpsRequest, isPasskeyOrigin } = require('../middlewares/requestGuards');
 const { defaultUserOrder } = require('../services/userOrder');
+const roles = require('../services/roles');
 const {
   LIFECYCLE_STATUS,
   effectiveLifecycleStatus,
@@ -204,6 +205,15 @@ function applySignInRescue() {
 ensureSecret();
 applySignInRescue();
 
+// A member's custom role by name and what they may do, for the page; the server asks
+// services/roles.js itself each time. Unreadable: shown as nothing allowed, as it is.
+function roleView(user) {
+  if (user.role !== 'user') return {};
+  try {
+    const role = roles.roleOf(user);
+    return { ...(role ? { roleId: role.id, roleName: role.name } : {}), permissions: role?.permissions || roles.USER };
+  } catch { return { permissions: { ...roles.USER, agents: false } }; }
+}
 function publicUser(user) {
   const lifecycleStatus = effectiveLifecycleStatus(user);
   return {
@@ -211,6 +221,7 @@ function publicUser(user) {
     username: user.username,
     name: user.name || user.username,
     role: user.role,
+    ...roleView(user),
     language: user.language || 'en',
     lifecycleStatus,
     disabledAt: user.disabledAt || null,
@@ -1089,13 +1100,19 @@ usersDB.find({}, (e, rows) => {
   const shared = [...seen.values()].filter((n) => n > 1).length;
   if (shared) console.warn(`users: ${shared} name(s) are shared by more than one stored account once folded; rename one of each pair`);
 });
-// The role an account is given: 'admin' or 'user'; anything else is refused. The role
-// names an earlier build kept (roleId) are gone: a stored
-// one is never read, and goes when the account's role is next set.
+// The role an account is given: 'admin', 'user', or the id of a custom role, whose accounts
+// are users that carry it (services/roles.js); anything else is refused. The id comes from
+// role alone, never from a roleId in the request.
 function placeRole(role) {
   if (role === 'admin' || role === 'user') return { role };
-  return null;
+  return typeof role === 'string' && roles.defaultRoles().get(role) ? { role: 'user', roleId: role } : null;
 }
+// A roles file that cannot be read is said as that (503), not as a role that is not there.
+const roleTrouble = (res, e) => {
+  if (e?.status) return res.status(e.status).json({ message: e.message, code: e.code, ...(e.reason ? { reason: e.reason } : {}) });
+  console.error('roles:', e?.message);
+  return res.status(500).json({ message: 'Error' });
+};
 exports.createUser = inTurn(async (req, res) => {
   try {
     // A role that is not there is refused before the admin's code is asked for and spent.
@@ -1110,7 +1127,7 @@ exports.createUser = inTurn(async (req, res) => {
     if (!wanted || textProblem(wanted, USERNAME_MAX_LENGTH, 'Username') || asked.length < MIN_PASSWORD_LENGTH) return createUserNow(req, res);
     if ((req.body || {}).role === 'admin' && wanted && await findUser(usernameQuery(wanted))) return res.status(400).json({ message: 'User already exists' });
     if ((req.body || {}).role === 'admin' && !(await adminAgain(req, res, 'create', String((req.body || {}).username || '').slice(0, 64)))) return;
-  } catch (e) { console.error('admin grant:', e.message); return res.status(500).json({ message: 'Error' }); }
+  } catch (e) { if (e.code === 'ROLES_UNREADABLE') return roleTrouble(res, e); console.error('admin grant:', e.message); return res.status(500).json({ message: 'Error' }); }
   return createUserNow(req, res);
 });
 function createUserNow(req, res) {
@@ -1140,7 +1157,7 @@ function createUserNow(req, res) {
           username: name,
           normalizedUsername: normalizeUsername(name),
           password: hashedPassword,
-          role: placed.role,
+          ...placed,
           language: 'en',
           lifecycleStatus: LIFECYCLE_STATUS.ACTIVE,
           lifecycleSchemaVersion: 1,
@@ -1188,7 +1205,7 @@ exports.updateUser = inTurn(async (req, res) => {
       const differs = target && target.role === 'admin' && renamed !== target.username;
       if (differs && !(await adminAgain(req, res, 'rename', String(target._id)))) return;
     }
-  } catch (e) { console.error('admin grant:', e.message); return res.status(500).json({ message: 'Error' }); }
+  } catch (e) { if (e.code === 'ROLES_UNREADABLE') return roleTrouble(res, e); console.error('admin grant:', e.message); return res.status(500).json({ message: 'Error' }); }
   return updateUserNow(req, res);
 });
 function updateUserNow(req, res) {
@@ -1209,8 +1226,8 @@ function updateUserNow(req, res) {
     if (id === req.userId && placed.role !== 'admin') {
       return res.status(400).json({ message: 'You cannot demote your own account' });
     }
-    update.role = placed.role;
-    unset.roleId = true;
+    Object.assign(update, placed);
+    if (!placed.roleId) unset.roleId = true;
   }
 
   const apply = () => {
@@ -1249,7 +1266,7 @@ function updateUserNow(req, res) {
         // finishes it.
         // What only waits on memory goes at once, before anything is awaited.
         if (endSignIns) { qrRequests.revokeUser(id);twoStepTickets.revokeUser(id);endFreshSignIn(id); }
-        // admin→user demotion: what a member may not keep goes (server/productAccountHooks.js).
+        // admin→user demotion, or another role: what a member may not keep goes (server/productAccountHooks.js).
         // One that could not be stopped or written is said, as for a disable, not answered
         // as done.
         let agentsLeft = null;
@@ -1305,6 +1322,64 @@ exports.reorderUsers = inTurn(async (req, res) => {
     audit({ source: 'users', action: 'user-reorder', by: req.username, count: ids.length });
     res.json({ ids, orderVersion: defaultUserOrder().version() });
   } catch (e) { orderRefused(res, e); }
+});
+
+// --- custom roles (services/roles.js) ---
+// Only the acting admin's session is asked for: what a role can give never includes making an
+// admin or full access. Each change is audited with what it was and what it is.
+const holdersOf = async (roleId) => (await new Promise((ok, no) => usersDB.find({ role: 'user', roleId }, (e, rows) => (e ? no(e) : ok(rows)))))
+  .filter((u) => effectiveLifecycleStatus(u) !== LIFECYCLE_STATUS.DELETED_TOMBSTONE).map((u) => String(u._id));
+async function roleList() {
+  const all = (await new Promise((ok, no) => usersDB.find({}, (e, rows) => (e ? no(e) : ok(rows))))).filter((u) => effectiveLifecycleStatus(u) !== LIFECYCLE_STATUS.DELETED_TOMBSTONE);
+  const list = roles.defaultRoles().list(), known = new Set(list.map((r) => r.id));
+  return {
+    fixed: [{ id: 'admin', accounts: all.filter((u) => u.role === 'admin').length }, { id: 'user', accounts: all.filter((u) => u.role === 'user' && !known.has(u.roleId)).length }],
+    roles: list.map((r) => ({ ...r, accounts: all.filter((u) => u.role === 'user' && u.roleId === r.id).length })),
+    orderVersion: roles.defaultRoles().orderVersion(),
+    models: require('../claudeModels').current().admin,
+  };
+}
+exports.listRoles = async (req, res) => {
+  try { res.set('Cache-Control', 'private, no-store'); res.json(await roleList()); } catch (e) { roleTrouble(res, e); }
+};
+const roleAction = (handler) => inTurn(async (req, res) => { try { await handler(req, res); } catch (e) { roleTrouble(res, e); } });
+// name and permissions and nothing else, as inside permissions.
+const roleBody = (body) => {
+  const { name, permissions, ...rest } = body && typeof body === 'object' ? body : {};
+  if (Object.keys(rest).length) throw Object.assign(new Error('Unknown field'), { status: 400, code: 'ROLE_PERMISSIONS_INVALID' });
+  return { name, permissions };
+};
+exports.createRole = roleAction(async (req, res) => {
+  const { name, permissions } = roleBody(req.body);
+  const role = roles.defaultRoles().add(name, permissions);
+  audit({ source: 'roles', action: 'role-create', by: req.username, role: role.id, name: role.name, permissions: role.permissions });
+  res.status(201).json({ role: { ...role, accounts: 0 } });
+});
+// Its accounts have the new permissions with their next request. An agent already running
+// keeps the scope it started with: scopeWaits says how many wait for a restart.
+exports.updateRole = roleAction(async (req, res) => {
+  const { name, permissions } = roleBody(req.body), id = req.params.id;
+  const before = roles.defaultRoles().get(id), holders = await holdersOf(id);
+  const role = roles.defaultRoles().update(id, { name, permissions });
+  audit({ source: 'roles', action: 'role-update', by: req.username, role: id, name: role.name, was: before.name, from: before.permissions, to: role.permissions });
+  const hooks = require('../productAccountHooks'), left = [];
+  for (const holder of role.permissions.agents ? [] : holders) {
+    try { left.push(...hooks.onAgentsLost(holder).failed); } catch (e) { console.error('agents of a role not stopped:', e.message); left.push({ id: '*', title: 'agents of an account' }); }
+  }
+  // Saved all the same; the same save again tries them once more.
+  if (left.length) return res.status(500).json({ message: 'The role is saved, but some of its agents were not stopped: stop them by hand', code: 'ROLE_AGENTS_NOT_STOPPED', agentsNotStopped: left });
+  res.json({ role: { ...role, accounts: holders.length }, scopeWaits: hooks.scopeWaits(holders, before.permissions.scope, role.permissions.scope) });
+});
+exports.deleteRole = roleAction(async (req, res) => {
+  const { id } = req.params, was = roles.defaultRoles().get(id);
+  roles.defaultRoles().remove(id, (await holdersOf(id)).length);
+  audit({ source: 'roles', action: 'role-delete', by: req.username, role: id, name: was.name, permissions: was.permissions });
+  res.json({ ok: true });
+});
+exports.reorderRoles = roleAction(async (req, res) => {
+  const list = roles.defaultRoles().reorder((req.body || {}).ids, (req.body || {}).version);
+  audit({ source: 'roles', action: 'role-reorder', by: req.username, count: list.length });
+  res.json(await roleList());
 });
 
 // A disabled or deleted account's agents stop, every one. Only for an account read back as not active: one not found is left

@@ -21,7 +21,7 @@
           link
           no-chevron
           :title="t('changeRole')"
-          :after="user.role"
+          :after="accountRole(user)"
           @click.prevent="openRoleDropdown($event)"
         >
           <template #media><f7-icon f7="star" /></template>
@@ -85,7 +85,7 @@
         :open="roleDropdownOpen"
         :point="roleDropdownPoint"
         :items="roleItems"
-        :selected="user.role"
+        :selected="user.roleId || user.role"
         @close="roleDropdownOpen = false"
         @select="changeRole"
       />
@@ -106,6 +106,7 @@ import { ct } from '../js/agent-i18n.js';
 import { PRODUCT } from '../js/productConfig.js';
 import { api, currentUser } from '../js/auth.js';
 import { users, loadUsers, findUser } from '../js/users-store.js';
+import { roles, loadRoles, accountRole, roleProblem } from '../js/roles-store.js';
 import { adminAgain, adminProblem } from '../js/adminAgain.js';
 import GlassDropdown from '../components/GlassDropdown.vue';
 import AgentProfileFields from '../components/AgentProfileFields.vue';
@@ -217,16 +218,15 @@ function agentsLeft(data) {
 // role picker: anchored glass dropdown (same as settings preferences)
 const roleDropdownOpen = ref(false);
 const roleDropdownPoint = ref({ clientX: 0, clientY: 0 });
-const roleItems = [
-  { value: 'admin', label: 'admin' },
-  { value: 'user', label: 'user' },
-];
-function openRoleDropdown(event) {
+// admin, user, and the custom roles in the admins' order (js/roles-store.js).
+const roleItems = computed(() => [{ value: 'admin', label: 'admin' }, { value: 'user', label: 'user' }, ...roles.value.map((r) => ({ value: r.id, label: r.name }))]);
+async function openRoleDropdown(event) {
   roleDropdownPoint.value = { clientX: event?.clientX ?? 0, clientY: event?.clientY ?? 0 };
+  try { await loadRoles(); } catch (err) { return f7.dialog.alert(roleProblem(err)); }
   roleDropdownOpen.value = true;
 }
 function changeRole(role) {
-  if (role === user.value?.role) return;
+  if (role === (user.value?.roleId || user.value?.role)) return;
   // Taking another administrator down is confirmed the same way.
   if (role !== 'admin' && user.value?.role === 'admin' && user.value?.id !== currentUser.value?.id) return adminAgain(ct('取消管理員'), (again) => grantAdmin({ role, ...again }), ct('把這個管理員改成一般使用者，請輸入你自己的密碼確認。'));
   if (role !== 'admin') return updateUser({ role }, t('settingsSaved'));

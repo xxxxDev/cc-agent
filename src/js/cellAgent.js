@@ -8,6 +8,7 @@
 import {ref,computed,watch} from 'vue';
 import {f7} from 'framework7-vue';
 import {api} from './api.js';
+import {manages} from './auth.js';
 import {ct} from './agent-i18n.js';
 import {agentActivity} from './agentActivity.js';
 import * as agentOperation from './agentOperation.js';
@@ -68,7 +69,7 @@ export function useCellAgent({workspace, conversationId, detail, refresh, profil
  // Closed and opened again with unsaved changes, the draft is kept.
  const profileDraft=ref(null),profileBase=ref(null),profileSaving=ref(false),profileConflicts=ref([]);
  const takeProfileDraft=()=>{profileConflicts.value=[];profileDraft.value=profileBase.value=agentOperation.profileDraftOf(detail.value);error.value='';};
- const profileDirty=computed(()=>workspace.user?.value?.role==='admin'&&!!profileBase.value&&agentOperation.profileKey(profileDraft.value)!==agentOperation.profileKey(profileBase.value));
+ const profileDirty=computed(()=>manages(detail.value)&&!!profileBase.value&&agentOperation.profileKey(profileDraft.value)!==agentOperation.profileKey(profileBase.value));
  watch(()=>[profileOpen.value,detail.value?.id],([open,id],[wasOpen,wasId]=[])=>{if(open&&detail.value&&(!wasOpen||id!==wasId)&&!profileDirty.value)takeProfileDraft();},{immediate:true});
  const merge=d=>{if(d?.id===conversationId.value)detail.value={...detail.value,...d,messages:detail.value?.messages||d.messages};};
  // Only what changed is sent; refused as out of date, it is merged onto the agent as it is now.

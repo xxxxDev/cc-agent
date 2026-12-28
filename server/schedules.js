@@ -12,6 +12,11 @@ const MAX_SCHEDULES = 500;
 // other agents' proposals out of it.
 const MAX_PENDING_PER_AGENT = 20;
 const MAX_PENDING = 200;
+// What the agents one member made, or whose schedules start without an admin, may hold
+// together: this many not switched off, twice that in all, and never the last fifth of the room.
+// One that switched itself off after its last day (`ended`) counts for neither: it makes way,
+// the oldest first, when a new one would pass the second.
+const MAX_OWN = 40;
 const TYPES = ['daily', 'weekly', 'monthly', 'interval', 'dates'];
 const MAX_TIMES = 6;
 // Set dates: each one runs once, and the schedule switches itself off after the last.
@@ -198,32 +203,48 @@ function create(stateRoot, { now = () => new Date() } = {}) {
 
   // An agent's schedule, set up once the owner agreed to it in their conversation:
   // running from now; the owner sees it on the page, where an admin can change or switch it off.
-  // `active` is the caller's to decide: only an agent the admin trusts with full
-  // access starts its own; any other still waits for approval. Each agent has a cap of its own on the ones not switched off, so one
+  // `active` is the caller's to decide, once the fields are read: an agent the admin trusts
+  // with full access starts its own (`trusted`), and one whose owner's role allows it what
+  // stays within its scope; any other still waits for approval. Each agent has a cap of its own on the ones not switched off, so one
   // cannot fill the room the others need; one an admin turned down or deleted is
   // not set up again as it was. The refusals only an agent meets are in its owner's
   // language (`language`, as agentStore reads it).
-  function propose(conversation, input = {}, { active = false, language = 'en' } = {}) {
+  function propose(conversation, input = {}, { active: decide = false, trusted = decide === true, language = 'en' } = {}) {
     const zh = language === 'zh-TW';
     const f = complete(fields({ ...input, prompt: input.prompt === '' ? undefined : input.prompt }));
+    const active = typeof decide === 'function' ? !!decide(f) : !!decide;
     const reason = input.reason === undefined || input.reason === '' ? '' : text(input.reason, 1000, '原因');
     const mine = load().filter((s) => s.conversationId === conversation.id && s.proposedBy === 'agent');
     const same = mine.find((s) => fingerprint(s.conversationId, s) === fingerprint(conversation.id, f));
     if (same) return { schedule: same, created: false };
     // One an admin turned down or deleted is not proposed again as it was; an agent
     // that starts its own asks the owner first, so it may set it up again.
-    if (!active && rejected.includes(fingerprint(conversation.id, f))) throw error(zh ? '管理員已拒絕或刪除過這個排程，請勿再提同樣的排程' : 'An admin turned down or deleted this schedule before; do not propose the same one again', 409);
-    // Switched-off ones do not count. Only an agent that starts its own (`active`) may
+    if (!trusted && rejected.includes(fingerprint(conversation.id, f))) throw error(zh ? '管理員已拒絕或刪除過這個排程，請勿再提同樣的排程' : 'An admin turned down or deleted this schedule before; do not propose the same one again', 409);
+    // Switched-off ones do not count. Only a `trusted` agent may
     // delete or switch off its schedules itself, and not one waiting for approval;
     // any other's are an admin's to change on the Schedules page.
     if (mine.filter((s) => s.status !== 'off').length >= MAX_PENDING_PER_AGENT) throw error(zh
-      ? `這個 Agent 已有 ${MAX_PENDING_PER_AGENT} 個開著的排程，${active ? '請先刪掉或關掉不用的（待核准的由管理員處理）' : '請管理員在排程頁刪掉或關掉不用的'}`
-      : `This agent already has ${MAX_PENDING_PER_AGENT} schedules that are not switched off; ${active ? 'delete or switch off the ones it no longer needs first (one waiting for approval is an admin\'s)' : 'an admin can delete or switch off the ones it no longer needs on the Schedules page'}`, 409);
+      ? `這個 Agent 已有 ${MAX_PENDING_PER_AGENT} 個開著的排程，${trusted ? '請先刪掉或關掉不用的（待核准的由管理員處理）' : '請管理員在排程頁刪掉或關掉不用的'}`
+      : `This agent already has ${MAX_PENDING_PER_AGENT} schedules that are not switched off; ${trusted ? 'delete or switch off the ones it no longer needs first (one waiting for approval is an admin\'s)' : 'an admin can delete or switch off the ones it no longer needs on the Schedules page'}`, 409);
+    // Counted by owner, so deleting an agent and making another gives no more of them.
+    const own = !trusted && (active || !!conversation.selfMade);
+    let dropped = [];
+    if (own) {
+      const theirs = load().filter((s) => s.own && s.owner === conversation.owner), ended = theirs.filter((s) => s.ended);
+      // One an admin is running now stays until that run is over.
+      dropped = ended.filter((s) => !s.pendingRun).slice(0, Math.max(0, theirs.length + 1 - 2 * MAX_OWN));
+      if (theirs.filter((s) => s.status !== 'off').length >= MAX_OWN || theirs.length - ended.length >= 2 * MAX_OWN) throw error(zh
+        ? `這個帳號的 Agent 自己設定的排程已達上限（開著的最多 ${MAX_OWN} 個），請管理員在排程頁刪掉不用的`
+        : `This account's agents already have as many schedules of their own as they may (${MAX_OWN} that are not switched off); an admin can delete the ones no longer needed on the Schedules page`, 409);
+      const [count, max] = active ? [load().filter((s) => s.status !== 'pending').length, MAX_SCHEDULES] : [load().filter((s) => s.status === 'pending').length, MAX_PENDING];
+      if (count >= max * 0.8) throw error(zh ? '排程快滿了，剩下的留給管理員；請管理員在排程頁刪掉不用的' : 'The schedules are nearly full and what is left is for admins; an admin can delete the ones no longer needed on the Schedules page', 409);
+    }
     room(!active);
     const at = now().toISOString();
-    const s = { id: randomUUID(), owner: conversation.owner, conversationId: conversation.id, agentTitle: String(conversation.title || ''), ...f, reason, proposedBy: 'agent', createdAt: at, lastRun: null,
+    const s = { id: randomUUID(), owner: conversation.owner, conversationId: conversation.id, agentTitle: String(conversation.title || ''), ...f, ...(own ? { own: true } : {}), reason, proposedBy: 'agent', createdAt: at, lastRun: null,
       ...(active ? { status: 'active', approvedAt: at, nextAt: firstRun(f.frequency, now()), notifyPending: false } : { status: 'pending', nextAt: null, notifyPending: true }) };
-    load().push(s); save(); return { schedule: s, created: true };
+    schedules = load().filter((x) => !dropped.includes(x));
+    load().push(s); save(); return { schedule: s, created: true, dropped: dropped.map((x) => x.id) };
   }
   // The owner's own, running from now.
   function add(conversation, input = {}) {
@@ -238,6 +259,8 @@ function create(stateRoot, { now = () => new Date() } = {}) {
     room(false);
     const f = fields(input, s);
     const nextAt = firstRun(f.frequency, now());
+    // An admin's decision now, so no longer counted against the account.
+    delete s.own;
     Object.assign(s, f, { status: 'active', approvedAt: now().toISOString(), notifyPending: false, nextAt });
     save(); return s;
   }
@@ -282,6 +305,7 @@ function create(stateRoot, { now = () => new Date() } = {}) {
     }
     if (input.enabled !== undefined) {
       s.status = input.enabled ? 'active' : 'off';
+      delete s.ended;
       // A script already running finishes; its run is not orphaned into a second one.
       if (!input.enabled && !s.pendingRun?.scriptRunning) delete s.pendingRun;
     }
@@ -336,4 +360,4 @@ const expired = (until, at = new Date()) => {
   return at >= new Date(y, m - 1, d + 1);
 };
 
-module.exports = { afterQuiet, expired, create, nextRun, frequencyOf, scriptOf, SCRIPT_INTERPRETERS, MAX_PENDING_PER_AGENT, MAX_SCHEDULES };
+module.exports = { afterQuiet, expired, create, nextRun, frequencyOf, scriptOf, SCRIPT_INTERPRETERS, MAX_PENDING_PER_AGENT, MAX_SCHEDULES, MAX_PENDING, MAX_OWN };

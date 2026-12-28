@@ -23,7 +23,7 @@
         :key="u.id"
         :data-user="u.id"
         :title="u.name"
-        :footer="`${u.username} · ${u.role} · ${lifecycleLabel(u.lifecycleStatus)}${u.id === currentUser?.id ? ` · ${t('you')}` : ''}`"
+        :footer="`${u.username} · ${accountRole(u)} · ${lifecycleLabel(u.lifecycleStatus)}${u.id === currentUser?.id ? ` · ${t('you')}` : ''}`"
       >
         <template #media>
           <div class="user-avatar" :class="{ 'user-admin': u.role === 'admin', 'user-disabled': u.lifecycleStatus === 'disabled', 'user-deleted': u.lifecycleStatus === 'deleted_tombstone' }">
@@ -52,6 +52,7 @@ import { t } from '../js/i18n.js';
 import { api, currentUser } from '../js/auth.js';
 import { users, usersLoading, usersOrderVersion, loadUsers, startUsersPoll, stopUsersPoll, orderProblem } from '../js/users-store.js';
 import { ref } from 'vue';
+import { accountRole } from '../js/roles-store.js';
 import { ct } from '../js/agent-i18n.js';
 import { ADMIN_TAB } from '../js/navigation.js';
 

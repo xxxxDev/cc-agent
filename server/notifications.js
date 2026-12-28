@@ -1,5 +1,6 @@
 const {getDefaultPushService}=require('./services/pushService');
 const {getPushConfig}=require('./services/pushCrypto');
+const {agentsOf}=require('./services/roles');
 // Outside a group @owner does nothing; a leading one is left out of the push. Same rule as
 // MessageList.vue.
 const dropOwnerTag=text=>String(text||'').replace(/^\s*@owner(?![\w.-])[ \t]*[,，:：]?[ \t]*/i,'');
@@ -42,8 +43,10 @@ function startNotifications(agents,service=getDefaultPushService(),admins=active
  let current=null;const lastPush=new Map(),failures=new Map();
  async function flushReplies(){
   for(const {conversation:c,message:m} of agents.pendingNotifications()){
-   // The owner is looking at this conversation: the reply is already in front of them.
-   if(!agents.isViewing?.(c.owner,c.id))await service.notifyAgentReply(replyNotification(c,m));
+   // The owner is looking at this conversation: the reply is already in front of them. One whose
+   // role no longer has agents is told nothing of them; while that role cannot be read, it waits.
+   const role=agentsOf(c.owner);if(role==='unknown')continue;
+   if(role==='on'&&!agents.isViewing?.(c.owner,c.id))await service.notifyAgentReply(replyNotification(c,m));
    m.notifyPending=false;agents.save();
   }
  }
@@ -55,7 +58,7 @@ function startNotifications(agents,service=getDefaultPushService(),admins=active
    const key=kind+':'+x.id,failed=scheduleFailures.get(key);if(failed&&now()<failed.retryAt)continue;
    try{
     if(kind==='failure')await service.notifyAccessReport(scheduleFailureNotification(x),await admins());
-    else if(kind==='result')await service.notifyAgentReply(scheduleResultNotification(x));
+    else if(kind==='result'){const role=agentsOf(x.owner);if(role==='unknown')continue;if(role==='on')await service.notifyAgentReply(scheduleResultNotification(x));}
     else{
      const quiet=now()-(schedulePush.get(x.conversationId)??-Infinity)<quietMs;
      if(x.status==='pending'&&!quiet){await service.notifyAccessReport(scheduleNotification(x),await admins());schedulePush.set(x.conversationId,now());}

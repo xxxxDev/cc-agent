@@ -23,7 +23,7 @@
    <GlassDropdown :open="thresholdOpen" :point="thresholdPoint" :items="thresholdItems" :selected="thresholdSelected" @close="thresholdOpen=false" @select="chooseThreshold"/>
    <GlassDropdown :open="autoCompactOpen" :point="autoCompactPoint" :items="autoCompactItems" :selected="autoCompactSelected" @close="autoCompactOpen=false" @select="chooseAutoCompact"/>
   </template>
-  <AgentProfileFields :key="detail.id" v-model="profileDraft" :collapsed="false" :fold-text="true" :admin="user?.role==='admin'" :readonly="user?.role!=='admin'" :show-access="true" @engine-change="engineNote" :allow-full="user?.role==='admin'">
+  <AgentProfileFields :key="detail.id" v-model="profileDraft" :collapsed="false" :fold-text="true" :admin="user?.role==='admin'" :limits="user?.role==='admin'?null:user?.permissions" :readonly="!manages(detail)" :show-access="true" @engine-change="engineNote" :allow-full="user?.role==='admin'">
    <!-- This agent's own compact policy, or the one on the Admin tab, above the access scope.
         Every row here is part of the draft, saved with the profile. -->
    <template v-if="user?.role==='admin'" #before-access><f7-list inset class="cc-settings-list agent-compact">
@@ -40,7 +40,7 @@
   <template v-if="user?.role==='admin'">
   <f7-block-footer v-if="!detail.sessionModel">{{ct('既有 session 沿用原設定，儲存模型設定後套用。')}}</f7-block-footer>
   </template>
-  <f7-block-footer v-else>{{ct('Agent 設定由管理員調整；如需變更，請聯絡 CC Agent 管理員。')}}</f7-block-footer>
+  <f7-block-footer v-else-if="!manages(detail)">{{ct('Agent 設定由管理員調整；如需變更，請聯絡 CC Agent 管理員。')}}</f7-block-footer>
   <!-- Messages with agents of a paired machine: an admin opens the agent, ticks which agents there it may hear from and write to,
        and may let its replies go back without being read first. Saved together, by its
        own save button, not the profile's: widening it asks for the admin's password again. -->

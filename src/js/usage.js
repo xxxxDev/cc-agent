@@ -3,8 +3,8 @@ import { t } from './i18n.js';
 import { api, currentUser } from './auth.js';
 import { embedded } from './embed.js';
 
-// How much of the Claude subscription is used, for an admin (the
-// endpoints are admin only). Shown at the foot of the desktop
+// How much of the Claude subscription is used, for an admin and for whom a role
+// lets see it. Shown at the foot of the desktop
 // sidebar and at the top of the Admin page; both
 // read these refs, so there is one fetch and one timer however many show it. Asked of
 // the server (which asks Anthropic at most every five minutes) when the first viewer
@@ -13,7 +13,7 @@ export const claudeUsage = ref(null);
 
 // The split view too, since its cells have the usage view:
 // only an open usage view there asks, as the split view has no sidebar.
-export const usageAllowed = () => !embedded && currentUser.value?.role === 'admin';
+export const usageAllowed = () => !embedded && (currentUser.value?.role === 'admin' || Boolean(currentUser.value?.permissions?.claudeUsage));
 
 export const usageGroups = computed(() => {
   const when = iso => { if (!iso) return ''; const d = new Date(iso), now = new Date(), hm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });

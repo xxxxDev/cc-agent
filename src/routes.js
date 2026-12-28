@@ -15,6 +15,8 @@ import TwoStepPage from './pages/TwoStepPage.vue';
 import PasskeysPage from './pages/PasskeysPage.vue';
 import UsersPage from './pages/UsersPage.vue';
 import UserEditPage from './pages/UserEditPage.vue';
+import RolesPage from './pages/RolesPage.vue';
+import RoleEditPage from './pages/RoleEditPage.vue';
 import AccessReportsPage from './pages/AccessReportsPage.vue';
 import AccessReportDetailPage from './pages/AccessReportDetailPage.vue';
 import DiagnosticReportsPage from './pages/DiagnosticReportsPage.vue';
@@ -57,6 +59,9 @@ export default [
 
   // User edit, opened from Manage Users rows.
   { path: '/user/', component: UserEditPage },
+  // Custom roles, and one's permissions.
+  { path: '/roles/', component: RolesPage },
+  { path: '/role/', component: RoleEditPage },
 
   // Scope reports, an admin's review queue (SECURITY.md).
   { path: '/access-reports/', component: AccessReportsPage },

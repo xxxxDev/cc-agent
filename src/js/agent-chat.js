@@ -26,7 +26,7 @@ import {defaultAvatar} from './avatarShape.js';
 import {listDetailActive} from './listDetail.js';
 import {refuseDrop,wasRefused} from './sourceFence.js';
 import {f7} from 'framework7-vue';
-import {currentUser as user,verifyAuth} from './auth.js';
+import {currentUser as user,verifyAuth,manages,mayCreate,agentsOn} from './auth.js';
 import {api} from './api.js';
 import {activeTab,setActiveTab} from './tab-session.js';
 import {useTheme} from '../theme.js';
@@ -79,7 +79,7 @@ let historyPageRun=0,wheelGestureUsed=false,wheelGestureTimer=0,touchHistoryGest
 const preferenceTerminalSwitch=agentPreferences.terminalSwitch;
 // An admin's new agent starts on the newest Opus at medium, a member's on Sonnet at
 // high; every new agent starts scoped, and full access is switched on by an admin.
-const blankProfile=(forNew)=>{const admin=forNew&&user.value?.role==='admin';return {title:'',description:'',memory:'',model:newestClaude(admin?'opus':'sonnet'),effort:admin?'medium':'high',...(admin?{access:{allow:[],exclude:[],domains:[]}}:{})};};
+const blankProfile=(forNew)=>{const admin=forNew&&user.value?.role==='admin',own=!admin&&user.value?.permissions?.models,sonnet=newestClaude('sonnet');return {title:'',description:'',memory:'',model:admin?newestClaude('opus'):own&&!own.includes(sonnet)?own[0]:sonnet,effort:admin?'medium':'high',...(forNew?{access:{allow:[],exclude:[],domains:[]}}:{})};};
 const newProfile=ref(blankProfile()),profileDraft=ref(blankProfile()),profileSaving=ref(false);
 // The draft as it was taken or last saved: changed from it, the save button lights and
 // closing asks first.
@@ -605,7 +605,10 @@ function reuseRows(prev,fresh){const byId=new Map(prev.map(c=>[c.id,c])),next=fr
 // replies as unread, and its answer put the number back for a moment (up to the next poll).
 const readAt=new Map();
 function readSince(rows,asked){return rows.map(c=>c.unread&&readAt.get(c.id)>=asked?{...c,unread:0}:c);}
-async function refresh(){if(!user.value)return;const owner=user.value.id;const asked=Date.now();const [list,groups]=await Promise.all([api('/conversations'),api('/agent-list').catch(()=>null)]);if(user.value?.id!==owner)return;list.conversations=readSince(list.conversations||[],asked);if(!orderBusy.value){if(groups)agentPreferences.absorbList(groups);const nextRows=reuseRows(conversations.value,editMode.value?keepRows(conversations.value,list.conversations):list.conversations);if(nextRows!==conversations.value)conversations.value=nextRows;listLoaded.value=true;}if(selected.value){const id=selected.value;const detached=!!detail.value?.hasNewer;const d=await api('/conversations/'+id+'?limit='+(detached?MESSAGE_PAGE:windowSize())+(conversationOnScreen()?'&viewing=1':''));if(user.value?.id===owner&&selected.value===id){
+async function refresh(){if(!user.value)return;const owner=user.value.id;const asked=Date.now();const [list,groups]=await Promise.all([api('/conversations'),agentsOn()?api('/agent-list').catch(()=>null):null]);if(user.value?.id!==owner)return;
+ // The role changed meanwhile: the account is asked for again, and the page follows it.
+ if(JSON.stringify(list.permissions??null)!==JSON.stringify(user.value.permissions??null))void verifyAuth();
+ list.conversations=readSince(list.conversations||[],asked);if(!orderBusy.value){if(groups)agentPreferences.absorbList(groups);const nextRows=reuseRows(conversations.value,editMode.value?keepRows(conversations.value,list.conversations):list.conversations);if(nextRows!==conversations.value)conversations.value=nextRows;listLoaded.value=true;}if(selected.value){const id=selected.value;const detached=!!detail.value?.hasNewer;const d=await api('/conversations/'+id+'?limit='+(detached?MESSAGE_PAGE:windowSize())+(conversationOnScreen()?'&viewing=1':''));if(user.value?.id===owner&&selected.value===id){
  // A window opened by a jump stays as it is: the newest page does not join onto it.
  // Read again after the answer: a jump that landed while this poll was on its way (a
  // slow network) opened a window the newest page must not replace; it sprang back
@@ -1012,7 +1015,7 @@ async function create(){
  if(waking.value||busy.value)return;
  waking.value=true;busy.value=true;wakeError.value='';const run=++wakeRun;
  try{const c=await api('/conversations',{method:'POST',body:JSON.stringify(newProfile.value),signal:AbortSignal.timeout(120000)});if(run!==wakeRun)return;newOpen.value=false;await select(c.id);}
- catch(e){if(run===wakeRun){wakeError.value=e.message;f7.dialog.alert(e.message,ct('新增 agent'));}}
+ catch(e){if(run===wakeRun){wakeError.value=ct(e.message);f7.dialog.alert(ct(e.message),ct('新增 agent'));}}
  finally{if(run===wakeRun){busy.value=false;waking.value=false;}}
 }
 function closeNew(){wakeRun++;waking.value=false;newOpen.value=false;}
@@ -1146,7 +1149,7 @@ async function saveMemory(){const d=await action('memory',{text:memoryDraft.valu
 // Only its own step: a version further on means another change came in between, left
 // for the next save to merge.
 function syncProfileVersion(d){if(d?.id!==profileDraftId.value||d.profileVersion!==(profileDraft.value?.profileVersion??-2)+1)return;if(profileBase.value)profileBase.value={...profileBase.value,profileVersion:d.profileVersion};profileDraft.value={...profileDraft.value,profileVersion:d.profileVersion};}
-const profileDirty=computed(()=>user.value?.role==='admin'&&!!profileBase.value&&agentOperation.profileKey(profileDraft.value)!==agentOperation.profileKey(profileBase.value));
+const profileDirty=computed(()=>manages(detail.value)&&!!profileBase.value&&agentOperation.profileKey(profileDraft.value)!==agentOperation.profileKey(profileBase.value));
 // Everything in one request, the subagents' setting and the auto-compact timing with
 // it; then one question if any of it waits for a restart (js/profileSave.js).
 // Only what changed is sent (agentOperation.profileChanges). Refused as out of date, it
@@ -1157,7 +1160,7 @@ async function saveProfile({ask=true,retried=false,back=true}={}){
  profileSaving.value=true;error.value='';
  const owner=user.value?.id;let r;
  try{r=await api('/conversations/'+id+'/profile',{method:'POST',body:JSON.stringify(agentOperation.profileChanges(profileDraft.value,profileBase.value))});}
- catch(e){profileSaving.value=false;if(!staleProfile(e)){error.value=e.message;return;}
+ catch(e){profileSaving.value=false;if(!staleProfile(e)){error.value=ct(e.message);return;}
   return resolveStale({latest:()=>latestProfile(id),draft:profileDraft.value,base:profileBase.value,retried,again:()=>saveProfile({ask,retried:true,back}),
    take:(fresh,draft,conflicts)=>{profileBase.value=fresh;profileDraft.value=draft;profileConflicts.value=conflicts;}});}
  profileSaving.value=false;
@@ -1274,7 +1277,7 @@ if(!next)return;
 // going: a request that never answers would otherwise keep the app on the spinner,
 // and the eight seconds counted from load may pass before anyone is signed in.
 const giveUp=setTimeout(()=>{if(user.value?.id===next.id){startupLooking=false;uncoverSoon(0);leaveStart();}},8000);
-try{await attempt(loadPreferences);await attempt(agentPreferences.loadListPreferences);await attempt(refresh);await nextTick();if(user.value?.id!==next.id)return;signedIn=true;if(next.role==='admin')loadGroups().catch(()=>{});await openNotification();await notifications.look();}finally{clearTimeout(giveUp);if(user.value?.id===next.id){startupLooking=false;uncoverSoon(0);leaveStart();}}},{immediate:true});
+try{await attempt(loadPreferences);if(agentsOn(next))await attempt(agentPreferences.loadListPreferences);await attempt(refresh);await nextTick();if(user.value?.id!==next.id)return;signedIn=true;if(next.role==='admin')loadGroups().catch(()=>{});await openNotification();await notifications.look();}finally{clearTimeout(giveUp);if(user.value?.id===next.id){startupLooking=false;uncoverSoon(0);leaveStart();}}},{immediate:true});
 let unwatchWidth;
 // An admin hands a diagnostics report to one of their agents (the 診斷回報 page): that
 // conversation opens, the report in its box as a file to send.
@@ -1290,6 +1293,6 @@ onMounted(()=>{
  poll=setInterval(tick,1200);});
 onUnmounted(()=>{boxWatch?.disconnect();document.removeEventListener('keydown',onEscape);document.removeEventListener('keydown',onFind);window.removeEventListener('popstate',restoreUrl);notifications.stop();document.removeEventListener('visibilitychange',onAppVisible);window.removeEventListener('focus',onAppFocus);unwatchWidth?.();disposed=true;cancelHistoryPaging();operations.value={};clearInterval(poll);live?.close();live=null;wakeRun++;});
 
-return {toggleTerminal,filesOpen,filesPanelVisible,filesPopupOpen,toggleFiles,showFile,markFileRemoved,resetTerminalWidth,isPinned,chosenPinned,togglePins,togglePin,pinBusy,editRowTap,handToAgent,replyDraft,startReply,cancelReply,unreadOf,unreadLabel,unreadTotal,markAllRead,markingAllRead,mixedList:computed(mixed),chosenByPresence,chooseByPresence,atStart,directOpening,toGroups,openingId,toList,cancelOpening,toggleGroupCollapse,openGroup,mention,pickMention,checklistOpen,checklistPanelVisible,checklistPopupOpen,toggleChecklist,usageOpen,usagePanelVisible,usagePopupOpen,toggleUsage,usageRefreshing,refreshUsage,openAutoCompactChoice,typingBubble,searchPanelVisible,searchPopupOpen,toggleSearch,enterConversation,searchOpen,searchText,foundMessage,searchMessages,showMessage,noteInBubble,pauseAgent,startAgent,allChosen,toggleAllChosen,slash,composerKeydown,chosenList,isChosen,toggleChosen,groupChosen,toggleGroupChosen,terminalSide,chatHidden,terminalWidthCss,startTerminalResize,moveGroups,listRows,sections,listGroups,listSources,listSource,chooseSource,addGroup,editingGroup,startGroupRename,cancelGroupRename,finishGroupRename,deleteGroup,uploadAvatar,resetAvatar,autoSort:agentPreferences.autoSort,backgroundProgress,agentAvatar,presence,embedded,recoverOrphanedConversation,activity,progressInBubble,progressInBar,showViewSwitch,showTerminalSwitch,showSubnavbar,olderBusy,pagingBack,atBottom,loadOlder,onMessagesScroll,onHistoryWheel,onHistoryTouchStart,onHistoryTouchMove,onHistoryTouchEnd,onHistoryTouchCancel,toLatest,
+return {manages,mayCreate,toggleTerminal,filesOpen,filesPanelVisible,filesPopupOpen,toggleFiles,showFile,markFileRemoved,resetTerminalWidth,isPinned,chosenPinned,togglePins,togglePin,pinBusy,editRowTap,handToAgent,replyDraft,startReply,cancelReply,unreadOf,unreadLabel,unreadTotal,markAllRead,markingAllRead,mixedList:computed(mixed),chosenByPresence,chooseByPresence,atStart,directOpening,toGroups,openingId,toList,cancelOpening,toggleGroupCollapse,openGroup,mention,pickMention,checklistOpen,checklistPanelVisible,checklistPopupOpen,toggleChecklist,usageOpen,usagePanelVisible,usagePopupOpen,toggleUsage,usageRefreshing,refreshUsage,openAutoCompactChoice,typingBubble,searchPanelVisible,searchPopupOpen,toggleSearch,enterConversation,searchOpen,searchText,foundMessage,searchMessages,showMessage,noteInBubble,pauseAgent,startAgent,allChosen,toggleAllChosen,slash,composerKeydown,chosenList,isChosen,toggleChosen,groupChosen,toggleGroupChosen,terminalSide,chatHidden,terminalWidthCss,startTerminalResize,moveGroups,listRows,sections,listGroups,listSources,listSource,chooseSource,addGroup,editingGroup,startGroupRename,cancelGroupRename,finishGroupRename,deleteGroup,uploadAvatar,resetAvatar,autoSort:agentPreferences.autoSort,backgroundProgress,agentAvatar,presence,embedded,recoverOrphanedConversation,activity,progressInBubble,progressInBar,showViewSwitch,showTerminalSwitch,showSubnavbar,olderBusy,pagingBack,atBottom,loadOlder,onMessagesScroll,onHistoryWheel,onHistoryTouchStart,onHistoryTouchMove,onHistoryTouchEnd,onHistoryTouchCancel,toLatest,
  inspectorOpen,inspectorVisible,showInspectorButton,profilePanelOpen,profilePanelVisible,openProfile,wideScreen,inspectId,inspectData,inspectBusy,inspectError,inspect,toggleInspector,clearInspection,agentLocked,agentOperationTitle,agentOperationSteps,agentOperationPercent,agentOperationError,newProfile,profileDraft,profileSaving,saveProfile,profileDirty,closeProfile,guardOperation,syncProfileVersion,profileConflicts,files,fileInput,pickFiles,dropFiles,pasteFiles,removeFile,chooseFiles,previewDraft,sendStatus,ct,generation,user,busy,error,theme,menuConversation,menuPoint,preferenceThreshold,editMode,orderBusy,toggleEdit,bulkBusy,pauseEveryAgent,startEveryAgent,restartEveryAgent,reorderChats,onChatsIn,terminalOpen,conversations,selected,detail,search,draft,scroll,newOpen,infoOpen,newTitle,memoryDraft,filtered,statusLabel,awaitingReply,canSend,conversationMenu,renameConversation,deleteConversation,savePreferences,wakingId,waking,wakeError,closeNew,openNewChat,create,select,bottom,send,enterSend,action,interrupting,canInterrupt,interruptTurn,pause,restart,handoff,importHistory,saveMemory,time,renderMarkdown,renderTypedMarkdown};
 }

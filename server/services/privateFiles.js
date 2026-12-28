@@ -261,4 +261,5 @@ module.exports = {
   repairRawNedbLineBreaks,
   hardenExistingPrivateFile,
   privateDatastoreOptions,
+  writeDurablePrivateFile,
 };

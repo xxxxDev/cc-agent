@@ -41,6 +41,12 @@ router.get('/users', verifyToken, restrictTo('admin'), authController.listUsers)
 router.put('/users/order', verifyToken, restrictTo('admin'), authController.reorderUsers);
 router.post('/users', verifyToken, restrictTo('admin'), authController.createUser);
 router.put('/users/:id', verifyToken, restrictTo('admin'), authController.updateUser);
+// Custom roles (services/roles.js).
+router.get('/roles', verifyToken, restrictTo('admin'), authController.listRoles);
+router.put('/roles/order', verifyToken, restrictTo('admin'), authController.reorderRoles);
+router.post('/roles', verifyToken, restrictTo('admin'), authController.createRole);
+router.put('/roles/:id', verifyToken, restrictTo('admin'), authController.updateRole);
+router.delete('/roles/:id', verifyToken, restrictTo('admin'), authController.deleteRole);
 router.post('/users/:id/disable', verifyToken, restrictTo('admin'), authController.disableUser);
 router.post('/users/:id/enable', verifyToken, restrictTo('admin'), authController.enableUser);
 router.delete('/users/:id', verifyToken, restrictTo('admin'), authController.deleteUser);

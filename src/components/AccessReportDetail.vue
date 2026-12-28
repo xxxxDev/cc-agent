@@ -220,7 +220,8 @@ async function send(body) {
     f7.toast.create({ text: ct('已開通，Agent 會重新連線'), closeTimeout: 2000 }).open();
   } catch (e) {
     if (e.code === 'risky' && !body.confirmRisky) f7.dialog.confirm(ct(e.message), ct('確認開通'), () => send({ ...body, confirmRisky: true }));
-    else f7.dialog.alert(e.message);
+    // A refusal may name a folder on its second line.
+    else f7.dialog.alert(e.message.split('\n').map((line) => ct(line)).join('\n'));
   } finally {
     busy.value = false;
   }
