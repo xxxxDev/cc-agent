@@ -24,11 +24,12 @@ const FIXED = Object.freeze(['admin', 'user']);
 const ID = /^r-[0-9a-f]{12}$/;
 const MODEL = /^claude-[a-z0-9][a-z0-9.-]{0,80}$/;
 const SCOPE = Object.freeze(['allow', 'readOnly', 'domains', 'mcp']);
-const FLAGS = Object.freeze(['agents', 'create', 'schedules', 'claudeUsage']);
+const FLAGS = Object.freeze(['agents', 'create', 'schedules', 'claudeUsage', 'usageStats']);
 // agents: may use agents at all. create: makes agents of their own. models: null for the ones a
 // member is offered, or the ids to choose from. scope: the most an agent they made may be given,
 // nothing for its workspace alone. schedules: what their agents set up inside its own scope
 // starts without an admin's approval. claudeUsage: sees how much of the Claude plan is used.
+// usageStats: sees how much each other member uses CC Agent, as totals (usageStats.js).
 const USER = Object.freeze({
   agents: true,
   create: false,
@@ -36,6 +37,7 @@ const USER = Object.freeze({
   scope: Object.freeze({ allow: Object.freeze([]), readOnly: Object.freeze([]), domains: Object.freeze([]), mcp: Object.freeze([]) }),
   schedules: false,
   claudeUsage: false,
+  usageStats: false,
 });
 
 // Markup, control and invisible characters: a name is shown in lists and dialogs,
@@ -93,6 +95,9 @@ const wellFormed = (p) => plain(p) && onlyKeys(p, Object.keys(USER)) && FLAGS.ev
   && (p.models === null || (texts(p.models) && p.models.length > 0 && p.models.length <= MAX_MODELS && p.models.every((m) => MODEL.test(m))))
   && plain(p.scope) && onlyKeys(p.scope, SCOPE) && SCOPE.every((k) => texts(p.scope[k]) && p.scope[k].length <= agentAccess.LIMIT);
 
+// A role saved before usageStats was there does not have it.
+const complete = (p) => (plain(p) && !Object.hasOwn(p, 'usageStats') ? { ...p, usageStats: false } : p);
+
 // What an admin sends, over what the role has now. A field that is not one of these is
 // refused, not ignored: full access, programs outside the sandbox and account management
 // are never a role's to give.
@@ -142,7 +147,7 @@ function create(dir) {
       return kept.roles;
     }
     let stored;
-    try { hardenExistingPrivateFile(file); stored = JSON.parse(fs.readFileSync(file, 'utf8')).roles; } catch (e) { throw unreadable(e.code || 'not JSON'); }
+    try { hardenExistingPrivateFile(file); stored = JSON.parse(fs.readFileSync(file, 'utf8')).roles; if (Array.isArray(stored)) stored = stored.map((r) => (plain(r) ? { ...r, permissions: complete(r.permissions) } : r)); } catch (e) { throw unreadable(e.code || 'not JSON'); }
     // One entry that could not have been written here makes the file unusable: left out, its
     // accounts would count as plain users.
     const good = Array.isArray(stored) && stored.length <= MAX_ROLES && stored.every((r, i) => plain(r) && ID.test(r.id) && wellFormed(r.permissions)

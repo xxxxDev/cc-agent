@@ -68,6 +68,7 @@
       </f7-list-item>
       <f7-list-item v-if="handheld" link :title="ct('掃碼登入')" class="scan-login-row" @click.prevent="goScanLogin"><template #media><f7-icon f7="qrcode_viewfinder" /></template></f7-list-item>
       <f7-list-item link :title="ct('裝置')" class="devices-row" @click.prevent="goDevices"><template #media><f7-icon f7="device_phone_portrait" /></template></f7-list-item>
+      <f7-list-item v-if="currentUser?.permissions?.usageStats" link :title="ct('使用統計')" class="usage-stats-row" @click.prevent="goUsageStats"><template #media><f7-icon f7="clock" /></template></f7-list-item>
       <f7-list-item link :title="ct('通行密鑰')" class="passkeys-row" @click.prevent="goPasskeys"><template #media><f7-icon f7="checkmark_shield" /></template></f7-list-item>
       <f7-list-item link :title="ct('兩步驟驗證')" :after="currentUser?.twoStep ? ct('已開啟') : ct('未開啟')" class="two-step-row" @click.prevent="goTwoStep"><template #media><f7-icon f7="lock_shield" /></template></f7-list-item>
       <f7-list-item link :title="t('changePassword')" @click.prevent="goChangePassword">
@@ -77,6 +78,9 @@
         <template #media><f7-icon f7="square_arrow_right" style="color: #ff3b30;" /></template>
       </f7-list-item>
     </f7-list>
+
+    <!-- What is kept about their use, and who sees it (server/usageStats.js), as an admin has it switched. -->
+    <f7-block-footer v-if="activityRecorded !== null" class="usage-kept">{{ usageKept }}</f7-block-footer>
 
     <!-- anchored glass dropdown -->
     <GlassDropdown
@@ -101,7 +105,7 @@ const {theme,setTheme}=useTheme();
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { f7 } from 'framework7-vue';
 import { t, lang, setLang } from '../js/i18n.js';
-import { currentUser, updateCurrentUser, logout, agentsOn } from '../js/auth.js';
+import { api, currentUser, updateCurrentUser, logout, agentsOn } from '../js/auth.js';
 import { accountRole } from '../js/roles-store.js';
 import {
   loadPushState,
@@ -124,6 +128,7 @@ desktopQuery?.addEventListener?.('change', onDesktopChange);
 onBeforeUnmount(() => desktopQuery?.removeEventListener?.('change', onDesktopChange));
 import { fetchLatestBuildId, hasNewVersion } from '../versionCheck.js';
 import GlassDropdown from '../components/GlassDropdown.vue';
+import { activityRecorded } from '../js/live-connection.js';
 import SettingsSwitch from '../components/SettingsSwitch.vue';
 import { SETTINGS_TAB } from '../js/settingsSide.js';
 
@@ -334,6 +339,16 @@ function goScanLogin() { f7.views.get('#view-settings').router.navigate('/scan-l
 function goDevices() { f7.views.get('#view-settings').router.navigate('/devices/'); }
 
 function goPasskeys() { f7.views.get('#view-settings').router.navigate('/passkeys/'); }
+// The live socket says it too, and says so at once when it is switched; not every page has one.
+onMounted(async () => { try { activityRecorded.value = (await api('/auth/activity')).recorded; } catch { /* said by the socket */ } });
+const usageKept = computed(() => (currentUser.value?.role === 'admin'
+  ? (activityRecorded.value
+    ? ct('其他管理員看得到你每天的訊息數、使用時間和使用的時段（保留 31 天），以及你的 Agent 合計的處理時間，但看不到有哪些 Agent。成員看不到你的統計。這些統計不含對話內容。')
+    : ct('其他管理員看得到你每天的訊息數，以及你的 Agent 合計的處理時間，但看不到有哪些 Agent。這些統計不會記錄你什麼時候使用 CC Agent。成員看不到你的統計。這些統計不含對話內容。'))
+  : (activityRecorded.value
+    ? ct('管理員看得到你的使用情形：每天的訊息數、使用時間和使用的時段（保留 31 天），以及每個 Agent（包括已刪除的）的名稱、訊息數、回覆數和處理時間。管理員允許的成員看得到你自己取的顯示名稱，還有到昨天為止的訊息數、使用時間、使用天數和最後使用日期。這些統計不含對話內容。')
+    : ct('管理員看得到你的使用情形：每天的訊息數，以及每個 Agent（包括已刪除的）的名稱、訊息數、回覆數和處理時間。這些統計不會記錄你什麼時候使用 CC Agent。管理員允許的成員看得到你自己取的顯示名稱，還有到昨天為止的訊息數和 Agent 處理時間。這些統計不含對話內容。'))));
+function goUsageStats() { f7.views.get('#view-settings').router.navigate('/usage-stats/'); }
 function goTwoStep() { f7.views.get('#view-settings').router.navigate('/two-step/'); }
 function goChangePassword() {
   f7.views.get('#view-settings').router.navigate('/change-password/');

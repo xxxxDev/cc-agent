@@ -62,6 +62,7 @@ const switches = [
   { key: 'create', icon: 'plus_bubble', title: '自己新增 Agent', note: '可以新增、修改、刪除自己建立的 Agent，每人最多 20 個。管理員建立的仍然由管理員調整。' },
   { key: 'schedules', icon: 'calendar_badge_plus', title: '排程直接生效', note: 'Agent 提出的排程只要沒有超出它自己的範圍，不用等管理員核准。RSS 和內建檢查仍然要核准。' },
   { key: 'claudeUsage', icon: 'chart_bar', title: '查看 Claude 用量', note: '看得到這台電腦 Claude 訂閱的用量。' },
+  { key: 'usageStats', icon: 'clock', title: '查看使用統計', note: '看得到其他成員自己取的名稱，和到昨天為止的訊息數、時間、天數和最後使用日期。看不到管理員、Agent 名稱、時段和對話內容。' },
 ];
 
 // The scope limit as typed, and as it is saved.

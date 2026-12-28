@@ -1245,6 +1245,8 @@ function updateUserNow(req, res) {
       // The sign-ins carry the role and the name: they end only when one of them changes.
       // The name as it already is, which the re-prompt lets through, is no change.
       if (update.username === existingUser.username) { delete update.username; delete update.normalizedUsername; }
+      // No name of its own but the sign-in name: it follows, or the old one would pass for a chosen name.
+      if (update.username && (update.name ?? existingUser.name) === existingUser.username) update.name = update.username;
       const signInsChange = Boolean(update.username) || (update.role !== undefined && update.role !== existingUser.role);
       // Written with the change and cleared when the sign-ins are gone: "the same request
       // again finishes it" holds though that request now changes nothing.

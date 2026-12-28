@@ -3418,14 +3418,52 @@ function avatarLocation(c){
 
 // Everything one person owns, in one call, because that is what the per-user
 // layout was for. Agents are stopped through stop() so no tmux session is orphaned.
+// How much an account used CC Agent in the last days (usageStats.js): when, kept on its own; the
+// rest counted from its agents' conversations, deleted ones that are still kept included.
+const usageStats=require('./usageStats'),usageTimes=usageStats.create({file:path.join(stateRoot,'usage-times.json'),kept:state.agentSettings?.activity});
+process.on('exit',()=>usageTimes.flush());
+const RECENT_TIMES=20;
+// whole: up to the last midnight only, as those who are not admins are shown it. Another request
+// gets its turn between two agents.
+async function countUsage(owner,days,whole=false){
+ const within=usageStats.range(days,Date.now(),whole),mine=[];
+ for(const c of state.conversations.filter(c=>c.owner===owner)){
+  mine.push({id:c.id,title:c.title,deleted:!!c.archived,use:usageStats.agentUse(c.messages||[],within,m=>m.role==='user'&&!m.imported&&!m.group&&!peerForeign(m)&&!automatic(m))});
+  await new Promise(setImmediate);
+ }
+ const times=usageTimes.times(owner),since=usageTimes.since();
+ return {range:within.days,recorded:usageTimes.kept(),since:since&&usageStats.dayOf(Date.parse(since)),...usageStats.accountUse(times,mine.map(a=>a.use),within),
+  times:times.filter(x=>Date.parse(x.end)>within.from).slice(-RECENT_TIMES).reverse(),
+  agents:mine.map(({use,...a})=>({...a,messages:use.messages,answers:use.answers,minutes:use.minutes})).filter(a=>!a.deleted||a.messages||a.answers).sort((a,b)=>b.messages-a.messages||b.minutes-a.minutes)};
+}
+// Each account's count is kept and shared by whoever asks meanwhile: a minute, or whole days' for
+// the day. Who may see it, and whose names go with it, the route asks each time (ccAgentRoutes).
+const USAGE_KEPT_MS=60_000,usageCounts=new Map();let usageRound=0;
+const forgetUsage=()=>{usageRound++;usageCounts.clear();};
+function usageOf(owner,days,whole=false){
+ const now=Date.now(),today=usageStats.dayOf(now),key=[owner,usageStats.range(days).days,whole].join(' ');
+ for(const [k,x] of usageCounts)if(x.whole?x.day!==today:!(now>=x.at&&now-x.at<USAGE_KEPT_MS))usageCounts.delete(k);
+ if(!usageCounts.has(key)){const use=countUsage(owner,days,whole);usageCounts.set(key,{at:now,day:today,whole,use});use.catch(()=>usageCounts.delete(key));}
+ return usageCounts.get(key).use;
+}
+// Several accounts', by id: counted again if recording was switched, or an account deleted for
+// good, on the way.
+async function usageTable(owners,days,whole=false){
+ for(;;){
+  const round=usageRound,table=new Map();
+  for(const owner of owners)table.set(owner,await usageOf(owner,days,whole));
+  if(round===usageRound)return table;
+ }
+}
 function purgeOwner(owner){
  // Its reports first, written in the same tick: one that cannot be written stops the purge
  // before anything else is removed.
  try{reports.transaction(()=>reports.purgeOwner(owner));}catch{throw error('範圍報告單沒有寫進磁碟，帳號沒有刪除，請稍後再試。',500);}
+ try{usageTimes.purge(owner);}catch(e){console.error('usage times at purge:',e.message);throw error('使用時段的檔案沒有寫進磁碟，帳號沒有刪除，請稍後再試。',500);}
  const mine=state.conversations.filter(c=>c.owner===owner);
  for(const c of mine){try{stop(c);}catch{}removeConversationFiles(c);forgetScope(c);}
  state.conversations=state.conversations.filter(c=>c.owner!==owner);
- groupStore.purgeOwner(owner);
+ groupStore.purgeOwner(owner);forgetUsage();
  try{fs.rmSync(path.join(stateRoot,'users',owner),{recursive:true,force:true});}catch{}
  diagnostics.purgeOwner(owner);
  written.delete(ownerFile(owner));
@@ -4240,10 +4278,10 @@ function monitorSample(now=Date.now()){
 }
 setInterval(()=>{try{monitorSample();}catch{}},60_000).unref();
 function getPreferences(owner){return {claudeModels:{admin:claudeModels.current().admin,member:claudeModels.current().member},groupsTab:groupsTabOn(),adminTab:adminTabOn(),...(platform.isWin?{scopedAgents:false}:{}),wrapUp:wrapUpSettings(ownerLanguage(owner)),archiveRetentionDays:archiveRetentionDays(),checklistRetentionDays:checklistRetentionDays(),uploadMaxMb:uploadMaxMb(),uploadChoicesMb:attachments.UPLOAD_CHOICES_MB,navOrder:navOrder(),navHidden:navHidden(),phoneNavOrder:phoneNavOrder(),phoneNavCount:phoneNavCount(),compactThreshold:state.agentSettings?.compactThreshold??5,handoff:handoffSetting(),subagents:subagentDefault(),autoCompact:autoCompactDefault(),autoCompactPresets:AUTO_COMPACT_PRESETS,terminalSwitch:state.agentSettings?.terminalSwitch===true,openView:state.agentSettings?.openView==='terminal'?'terminal':'chat',terminalTheme:state.agentSettings?.terminalTheme==='cc-agent'?'cc-agent':'computer',shellTabs:shellTabsOn(),directLink:directLinkOn(),transcriptSwitch:state.agentSettings?.transcriptSwitch===true};}
-function setPreferences(owner,{groupsTab,adminTab,shellTabs,compactThreshold,handoff,subagents,autoCompact,terminalSwitch,openView,terminalTheme,transcriptSwitch,archiveRetentionDays:retention,checklistRetentionDays:listRetention,uploadMaxMb:uploadMb,wrapUp,navOrder:nav,phoneNavOrder:phoneNav,phoneNavCount:phoneCount,navHidden:hidden,directLink,...rest}={}){let shellTabsWarning='';
+function setPreferences(owner,{groupsTab,adminTab,shellTabs,compactThreshold,handoff,subagents,autoCompact,terminalSwitch,openView,terminalTheme,transcriptSwitch,archiveRetentionDays:retention,checklistRetentionDays:listRetention,uploadMaxMb:uploadMb,wrapUp,navOrder:nav,phoneNavOrder:phoneNav,phoneNavCount:phoneCount,navHidden:hidden,directLink,activity,...rest}={}){let shellTabsWarning='';
  // Unsupported settings are refused, never ignored.
  if(Object.keys(rest).length)throw error('不支援的設定：'+Object.keys(rest).join(', '));
- if(groupsTab===undefined&&adminTab===undefined&&shellTabs===undefined&&directLink===undefined&&hidden===undefined&&listRetention===undefined&&uploadMb===undefined&&nav===undefined&&phoneNav===undefined&&phoneCount===undefined&&compactThreshold===undefined&&handoff===undefined&&subagents===undefined&&autoCompact===undefined&&terminalSwitch===undefined&&openView===undefined&&terminalTheme===undefined&&transcriptSwitch===undefined&&retention===undefined&&wrapUp===undefined)throw error('沒有要更新的設定');
+ if(groupsTab===undefined&&adminTab===undefined&&shellTabs===undefined&&directLink===undefined&&activity===undefined&&hidden===undefined&&listRetention===undefined&&uploadMb===undefined&&nav===undefined&&phoneNav===undefined&&phoneCount===undefined&&compactThreshold===undefined&&handoff===undefined&&subagents===undefined&&autoCompact===undefined&&terminalSwitch===undefined&&openView===undefined&&terminalTheme===undefined&&transcriptSwitch===undefined&&retention===undefined&&wrapUp===undefined)throw error('沒有要更新的設定');
  // Every field is checked before any is saved: a request refused over one field leaves
  // all the others as they were, in memory and on disk.
  // The wrap-up check: on or off, the minutes an agent sits idle first, and its words
@@ -4275,6 +4313,7 @@ function setPreferences(owner,{groupsTab,adminTab,shellTabs,compactThreshold,han
  if(transcriptSwitch!==undefined&&typeof transcriptSwitch!=='boolean')throw error('Transcript 檢視設定必須是開或關');
  for(const on of [groupsTab,adminTab])if(on!==undefined&&typeof on!=='boolean')throw error('獨立選項頁設定必須是開或關');
  if(directLink!==undefined&&typeof directLink!=='boolean')throw error('直連設定必須是開或關');
+ if(activity!==undefined&&typeof activity!=='boolean')throw error('使用時段的記錄必須是開或關');
  const checkedSubagents=subagents!==undefined?subagentCheck(subagents):undefined;
  if(autoCompact!==undefined)autoCompactCheck(autoCompact);
  if(handoff!==undefined){
@@ -4311,6 +4350,15 @@ function setPreferences(owner,{groupsTab,adminTab,shellTabs,compactThreshold,han
   // Said, never thrown: the switch is as asked in memory and any shells have ended already.
   if(!saved)shellTabsWarning='終端機分頁的設定沒能寫入，服務重新啟動後會回到原本的設定。';
   else if(!closed)shellTabsWarning='終端機分頁已關閉，但有些已開的分頁沒能結束，請重新整理後再試一次。';
+ }
+ // Whether accounts' times in use are noted (usageStats.js): off unless an admin says so. Off is
+ // written first, then what was kept is deleted; off asked again deletes what a failed try left.
+ if(activity===false||activity===true&&!usageTimes.kept()){
+  const before=state.agentSettings;state.agentSettings={...before,activity};
+  try{saveSettings();}catch(e){state.agentSettings=before;throw e;}
+  let failed=null;forgetUsage();try{usageTimes.keep(activity);}catch(e){failed=e;console.error('usage times not deleted:',e.message);}
+  try{require('./services/audit').audit({action:'account-activity',by:owner,to:activity,...(activity?{}:{deleted:!failed})});}catch(e){console.error('account activity audit:',e.message);}
+  if(failed)throw error('已停止記錄，但先前記下的時段沒能刪除，請再開啟並關閉一次。',500);
  }
  if(groupsTab!==undefined)state.agentSettings={...state.agentSettings,groupsTab};
  if(adminTab!==undefined)state.agentSettings={...state.agentSettings,adminTab};
@@ -5012,6 +5060,7 @@ function replyMeta(m){
 // or open anything in the <channel> tag. Control characters still drop it.
 const TAG_MARKS={'<':'＜','>':'＞','"':'＂',"'":'’','&':'＆'};
 const tagSafe=v=>v.replace(/[<>"'&]/g,c=>TAG_MARKS[c]);
+const automatic=m=>!!(m.schedule||m.wrapUp||m.limitResume||m.loginNotice||m.relayWait);
 function senderOf(c,m){
  const plainName=u=>{const v=typeof u==='string'?tagSafe(u.trim()):'';return v&&v.length<=64&&!/[<>"'&\p{C}]/u.test(v)?v:'';};
  const name=u=>plainName(u)?{senderUsername:plainName(u)}:{};
@@ -5019,7 +5068,7 @@ function senderOf(c,m){
  // that machine named it.
  if(m.peer)return {sender:'peer',senderMachine:m.peer.machine,senderAgent:m.peer.title};
  if(m.sentBy)return {sender:'admin',...(plainName(m.sentBy.name)?{senderName:plainName(m.sentBy.name)}:{})};
- if(m.schedule||m.wrapUp||m.limitResume||m.loginNotice||m.relayWait)return {sender:'automatic'};
+ if(automatic(m))return {sender:'automatic'};
  // The display name the owner chose in Settings, so the agent calls them by it rather
  // than by the role word "owner".
  const owner=activeOwner(c.owner);
@@ -5424,7 +5473,7 @@ try{reconcileGrants();}catch(e){console.error('granted reports:',e.message);}
 // attachments.thumbsDirectory, the next time the file list shows them.
 function dropOldThumbs(){for(const c of state.conversations){try{const old=path.join(attachments.directory(stateRoot,c),'thumbs');if(fs.lstatSync(old).isDirectory())fs.rmSync(old,{recursive:true,force:true});}catch{}}}
 try{dropOldThumbs();}catch(e){console.error('old stills:',e.message);}
-module.exports={sendByAdmin,startStopped,createOwn,mayManage,adminView,agentOfAnyone,noteAdminView,noteAdminControl,templateList,saveTemplate,deleteTemplate,openTemplates,provision,provisionNewAccount,scopeWaits,MAX_SELF_MADE,LIMIT_LOOKS_MS,pollLost,resendUnreceived,monitorSample,DELIVERY_CHECK_MS,uploadMaxMb,uploadMaxBytes,shellTabsOn,directLinkOn,ownerIsActiveAdmin,restartByOwner,processesGone,channelOff,CHANNEL_OFF_GAP_MS,conversationFiles,removeSentFile,withoutPaths,shells,TERMINAL_KEEP_DAYS,attachTerminalFile,terminalFileAccess,mirrorTerminal,followSessionModel,claudeLimits,diagnosticReports:diagnostics,pendingDiagnosticNotifications:()=>diagnostics.pending(),markDiagnosticsNotified:ids=>{diagnostics.markNotified(ids);},CHECKLIST_RETENTION_CHOICES,checklistRetentionDays,loginShutdown:signal=>claudeLogin.shutdown(signal),loginView:()=>claudeLogin.view(),loginStart:()=>claudeLogin.start(),loginCode:text=>claudeLogin.code(text),loginCancel,loginResend,loginFailed,loginProven,reviveSilentChannels,peerLinkDigest,peerExchange,peerKey,peerLink,peerConfig,peerWidens,setPeerConfig,peerDraft,peerView,relaunchMarked,tmuxSocket,subagentList,runLimitResumes,runWrapUps,setWrapUp,mentionsFor,commandInGroup,groupList,reorderGroups,groupFor,groupView,createGroup,updateGroup,removeGroup,updateGroupChecklist,sendToGroup,searchGroup,groupRequestStatus,deliverGroups,chooseTerminalOption,updateChecklist:(c,data,by)=>{const r=checklists.apply(c,data,by);save(c);return r;},syncAllRelays,scopeSettled,syncRelays,chaseReplies,RELAY_WAIT_MS,scheduleCheckList,schedulesFor,addSchedule,approveSchedule,updateSchedule,removeSchedule,rejectSchedule,runSchedules,runScheduleNow,testSchedule,SCHEDULE_WAIT_MS,pendingScheduleNotifications,markScheduleNotified,searchMessages,runCommand,commandsFor,setThreshold,setSubagents,applyAgentSubagents,applySubagentDefault,subagentEnv,setAutoCompact,applyAgentAutoCompact,profileRestartNeeds,applyAgentRestart,applyAutoCompactDefault,autoCompactEnv,AUTO_COMPACT_PRESETS,listPreferences,setListPreferences,setAvatar,clearAvatar,avatarLocation,AVATAR_MAX_BYTES,clearFullAccessFor,pendingReportNotifications,markReportsNotified,markReportsQueuing,markReportsDelivered,archiveFor,setAccessFor,accessReports:()=>reports.list().map(reportView),accessReport:id=>{const r=reports.get(id);if(!r)throw error('找不到這張報告單',404);return reportView(r);},resolvedFolder,decideReport,grantFromReport,dismissNotNeeded,dismissFormerlySelfResolved,grantAccess,reconcile,reconnect,purgeOwner,sweepRetention,stopAgentsOf,bridgeActions:()=>[...BRIDGE_ACTIONS],archivedList,restoreArchived,keepArchived,purgeArchived,archiveRetentionDays,RETENTION_MAX_DAYS,UNSENT_ATTACHMENT_HOURS,STALE_MS,STARTUP_SLOW_MS,STARTUP_LIMIT_MS,messageTranscript,importHistory,interrupt,sendNow,markViewing,markAllRead,isViewing,attachableFolders,MESSAGE_PAGE,updateProfile,reorder,pendingNotifications,getPreferences,setPreferences,decidePermission,confirmWorkspace,confirmChannel,compact,stateRoot,create,get,list,publicView,launch,stop,send,rotate,bridge,byToken,active,save,error};
+module.exports={countUsage,usageTable,usageOpen:usageTimes.open,usageClose:usageTimes.close,usageKept:usageTimes.kept,usageTurns:usageTimes.turns,sendByAdmin,startStopped,createOwn,mayManage,adminView,agentOfAnyone,noteAdminView,noteAdminControl,templateList,saveTemplate,deleteTemplate,openTemplates,provision,provisionNewAccount,scopeWaits,MAX_SELF_MADE,LIMIT_LOOKS_MS,pollLost,resendUnreceived,monitorSample,DELIVERY_CHECK_MS,uploadMaxMb,uploadMaxBytes,shellTabsOn,directLinkOn,ownerIsActiveAdmin,restartByOwner,processesGone,channelOff,CHANNEL_OFF_GAP_MS,conversationFiles,removeSentFile,withoutPaths,shells,TERMINAL_KEEP_DAYS,attachTerminalFile,terminalFileAccess,mirrorTerminal,followSessionModel,claudeLimits,diagnosticReports:diagnostics,pendingDiagnosticNotifications:()=>diagnostics.pending(),markDiagnosticsNotified:ids=>{diagnostics.markNotified(ids);},CHECKLIST_RETENTION_CHOICES,checklistRetentionDays,loginShutdown:signal=>claudeLogin.shutdown(signal),loginView:()=>claudeLogin.view(),loginStart:()=>claudeLogin.start(),loginCode:text=>claudeLogin.code(text),loginCancel,loginResend,loginFailed,loginProven,reviveSilentChannels,peerLinkDigest,peerExchange,peerKey,peerLink,peerConfig,peerWidens,setPeerConfig,peerDraft,peerView,relaunchMarked,tmuxSocket,subagentList,runLimitResumes,runWrapUps,setWrapUp,mentionsFor,commandInGroup,groupList,reorderGroups,groupFor,groupView,createGroup,updateGroup,removeGroup,updateGroupChecklist,sendToGroup,searchGroup,groupRequestStatus,deliverGroups,chooseTerminalOption,updateChecklist:(c,data,by)=>{const r=checklists.apply(c,data,by);save(c);return r;},syncAllRelays,scopeSettled,syncRelays,chaseReplies,RELAY_WAIT_MS,scheduleCheckList,schedulesFor,addSchedule,approveSchedule,updateSchedule,removeSchedule,rejectSchedule,runSchedules,runScheduleNow,testSchedule,SCHEDULE_WAIT_MS,pendingScheduleNotifications,markScheduleNotified,searchMessages,runCommand,commandsFor,setThreshold,setSubagents,applyAgentSubagents,applySubagentDefault,subagentEnv,setAutoCompact,applyAgentAutoCompact,profileRestartNeeds,applyAgentRestart,applyAutoCompactDefault,autoCompactEnv,AUTO_COMPACT_PRESETS,listPreferences,setListPreferences,setAvatar,clearAvatar,avatarLocation,AVATAR_MAX_BYTES,clearFullAccessFor,pendingReportNotifications,markReportsNotified,markReportsQueuing,markReportsDelivered,archiveFor,setAccessFor,accessReports:()=>reports.list().map(reportView),accessReport:id=>{const r=reports.get(id);if(!r)throw error('找不到這張報告單',404);return reportView(r);},resolvedFolder,decideReport,grantFromReport,dismissNotNeeded,dismissFormerlySelfResolved,grantAccess,reconcile,reconnect,purgeOwner,sweepRetention,stopAgentsOf,bridgeActions:()=>[...BRIDGE_ACTIONS],archivedList,restoreArchived,keepArchived,purgeArchived,archiveRetentionDays,RETENTION_MAX_DAYS,UNSENT_ATTACHMENT_HOURS,STALE_MS,STARTUP_SLOW_MS,STARTUP_LIMIT_MS,messageTranscript,importHistory,interrupt,sendNow,markViewing,markAllRead,isViewing,attachableFolders,MESSAGE_PAGE,updateProfile,reorder,pendingNotifications,getPreferences,setPreferences,decidePermission,confirmWorkspace,confirmChannel,compact,stateRoot,create,get,list,publicView,launch,stop,send,rotate,bridge,byToken,active,save,error};
 
 // Account deletion checks the agents an account actually has running.
 module.exports.lifecycleInventory=async()=>({sources:[{provider:"claude",providerLabel:"Claude Code",ok:true}],schedules:state.conversations.filter(c=>!['stopped','error'].includes(active(c).phase)).map(c=>({id:c.id,ownerUserId:c.owner,provider:"claude",status:active(c).phase,running:active(c).phase==="busy"}))});

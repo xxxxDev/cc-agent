@@ -87,6 +87,9 @@ function installLiveUpdates(server,{
       // Whether the page is out of sight: a page out of sight needs no looks until it
       // is back.
       if(msg.type==='presence'){
+       // Whether the page is on screen and in use, for the account's usage times (usageStats.js):
+       // sent only by a page told that they are recorded (hello, activity).
+       if(msg.using===true)agents.usageOpen?.(ws,ws.owner);else agents.usageClose?.(ws);
        const wasHidden=ws.hidden;ws.hidden=msg.hidden===true;if(wasHidden&&!ws.hidden)ws.seen=null;
        return;
       }
@@ -111,9 +114,9 @@ function installLiveUpdates(server,{
      }catch{ws.close();}
     });
     ws.on('error',()=>ws.terminate());
-    ws.on('close',()=>{ws.rtc?.close();ws.rtc=null;});
+    ws.on('close',()=>{agents.usageClose?.(ws);ws.rtc?.close();ws.rtc=null;});
     ws.hidden=false;
-    send(ws,{type:'hello',buildId});
+    send(ws,{type:'hello',buildId,activity:kept()});
    });
   }catch(e){reject(e.status||500);}
  });
@@ -131,16 +134,21 @@ function installLiveUpdates(server,{
   if(ws.viewing){try{detail=ws.viewingGroup?agents.groupView(agents.groupFor(ws.viewing,ws.owner),true):agents.publicView(agents.get(ws.viewing,ws.owner),true);}catch{ws.viewing=null;}}
   const value=digest([memo.get(ws.owner),detail]);memo.set(key,value);return value;
  };
- let buildId=readBuildId(versionFile),busy=false;
+ const kept=()=>agents.usageKept?.()===true;
+ // Counted, so that off and on again between two looks is news too: the pages say anew what they do.
+ const recordingNow=()=>agents.usageTurns?.()+' '+kept();
+ let buildId=readBuildId(versionFile),busy=false,recording=recordingNow();
  const timer=setInterval(async()=>{
   if(busy)return;busy=true;
   try{
    const latest=readBuildId(versionFile);
    const moved=latest&&latest!==buildId;if(latest)buildId=latest;
+   const switched=recordingNow()!==recording;recording=recordingNow();
    const memo=new Map();
    for(const ws of wss.clients){
     if(ws.readyState!==1)continue;
     if(moved)send(ws,{type:'version',buildId});
+    if(switched)send(ws,{type:'activity',activity:kept()});
     // A dead line is let go, and a signed-out or removed account loses its socket
     // as it would its next fetch.
     if(++ws.ticks%pingEvery===0){

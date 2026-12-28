@@ -145,7 +145,7 @@ npm start
 這是開源的基礎版。它專心做好一件事：替一個人或一個小團隊執行 Claude Code agent。它就是拿來擴充的：
 
 - **其他模型。**在原生 Claude Code 旁邊，加上其他 agent 執行環境或模型 API 的啟動方式。
-- **團隊。**在現有的帳號、自訂角色、Agent 範本與管理員查看上，加入自己的權限與使用者隔離。
+- **團隊。**在現有的帳號、自訂角色、Agent 範本、使用統計與管理員查看上，加入自己的權限與使用者隔離。
 - **你的整合。**透過 MCP、排程和背景腳本，把 agent 接上你工作用的工具。
 
 大部分產品自己的值（儲存名稱、標籤、設定）集中在 `server/siteConfig.js`、`src/js/productConfig.js`、`public/push-config.js`。要完整換成你自己的品牌，還要換 `public/` 的圖示、`index.html` 的名稱、`vite.config.js` 的 PWA manifest 與 `public/reset-sw.html`，以及介面文字裡出現產品名稱的地方。

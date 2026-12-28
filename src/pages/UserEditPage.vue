@@ -36,6 +36,8 @@
         </f7-list-item>
       </f7-list>
 
+      <f7-list inset class="cc-settings-list"><f7-list-item link :title="ct('使用紀錄')" class="user-usage" @click.prevent="openUsage"><template #media><f7-icon f7="clock" /></template></f7-list-item></f7-list>
+
       <!-- This person's agents: an admin sets their scope and deletes them here. -->
       <template v-if="canEdit">
         <f7-block-title>{{ ct('這個使用者的 Agent') }}</f7-block-title>
@@ -172,6 +174,7 @@ async function saveAccess() {
     toast(ct('範圍已保存，執行中的 Agent 會重新連線'));
   } catch (err) { f7.dialog.alert(err.message); } finally { accessSaving.value = false; }
 }
+const openUsage = () => f7.views.get('#view-admin').router.navigate(`/account-usage/?id=${encodeURIComponent(userId)}`);
 const viewAgent = (c) => f7.views.get('#view-admin').router.navigate(`/member-agent/?id=${c.id}`);
 function archiveAgent(c) {
   f7.dialog.confirm(ct('停止這個 Agent 並從這位使用者的清單移除？它的紀錄會留在這台電腦上，直到依保留設定清除。'), ct('刪除 Agent'), async () => {

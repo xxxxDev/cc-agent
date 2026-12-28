@@ -14,16 +14,20 @@ export function isPresent({standalone, visible, now, lastInput, hiddenSince}) {
   if (standalone) return true;
   return visible ? now - lastInput < IDLE_MS : hiddenSince !== null && now - hiddenSince < AWAY_MS;
 }
+// Whether a page is in use, for the account's usage times (server/usageStats.js): on screen, and
+// touched within 15 minutes. touched is 0 until something is. Said only while the server records
+// these times (its hello, and activity when an admin switches it).
+export function isUsing({visible, now, touched}) { return visible && now - touched < IDLE_MS; }
 
 // tracksPresence: the page reports whether it is in use and in sight (every signed-in page).
-export function openLiveUpdates({onChanged = () => {}, onBuild = () => {}, onSignedOut = () => {}, scope = globalThis, direct = scope === globalThis, tracksPresence = () => false} = {}) {
+export function openLiveUpdates({onChanged = () => {}, onBuild = () => {}, onSignedOut = () => {}, onActivity = () => {}, scope = globalThis, direct = scope === globalThis, tracksPresence = () => false} = {}) {
   let socket = null, open = false, closed = false, retry = 0, timer = null, lastHeard = 0, lastView = null;
-  let lastInput = Date.now(), hiddenSince = null, lastPresence = '';
+  let lastInput = Date.now(), touched = 0, hiddenSince = null, lastPresence = '', recorded = false;
   const visible = () => scope.document?.visibilityState !== 'hidden';
   const standalone = () => !!(scope.matchMedia?.('(display-mode: standalone)')?.matches || scope.navigator?.standalone === true);
   const presence = () => {
     const state = {visible: visible(), now: Date.now(), lastInput, hiddenSince};
-    return {type: 'presence', active: isPresent({...state, standalone: standalone()}), hidden: !visible()};
+    return {type: 'presence', active: isPresent({...state, standalone: standalone()}), hidden: !visible(), ...(recorded ? {using: isUsing({...state, touched})} : {})};
   };
   function sendPresence(force = false) {
     if (!tracksPresence()) return;
@@ -56,6 +60,7 @@ export function openLiveUpdates({onChanged = () => {}, onBuild = () => {}, onSig
       let msg; try { msg = JSON.parse(event.data); } catch { return; }
       if (msg.type === 'changed') onChanged();
       else if ((msg.type === 'hello' || msg.type === 'version') && typeof msg.buildId === 'string') onBuild(msg.buildId);
+      if (typeof msg.activity === 'boolean') { recorded = msg.activity; sendPresence(msg.type === 'activity'); onActivity(recorded); }
       // The direct link is offered once the server has said hello (directLink.js).
       if (msg.type === 'hello' && direct) startDirect(m => { if (socket === next && open) next.send(JSON.stringify(m)); });
       else if (typeof msg.type === 'string' && msg.type.startsWith('rtc-')) directSignal(msg);
@@ -71,7 +76,7 @@ export function openLiveUpdates({onChanged = () => {}, onBuild = () => {}, onSig
     // A tab away long enough no longer counts: nothing more to keep the line for.
     if (!visible() && open && !presence().active) { const old = socket; socket = null; open = false; old?.close(); }
   }, 5000);
-  const onInput = () => { const was = presence(); lastInput = Date.now(); if (!was.active) sendPresence(); };
+  const onInput = () => { const was = presence(); lastInput = touched = Date.now(); if (!was.active || was.using === false) sendPresence(); };
   const INPUTS = ['pointerdown', 'keydown', 'touchstart', 'wheel', 'mousemove'];
   for (const name of INPUTS) scope.addEventListener?.(name, onInput, {passive: true, capture: true});
   // A page put away closes its socket, as it stopped polling before, so the server
@@ -86,7 +91,7 @@ export function openLiveUpdates({onChanged = () => {}, onBuild = () => {}, onSig
       const old = socket; socket = null; open = false; old?.close();
       return;
     }
-    hiddenSince = null; lastInput = Date.now();
+    hiddenSince = null; lastInput = touched = Date.now();
     retry = 0;
     if (!socket || Date.now() - lastHeard > QUIET_MS) connect();
     else sendPresence(true);

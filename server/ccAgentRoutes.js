@@ -77,10 +77,36 @@ app.post('/api/conversations/:id/peer-draft/:messageId',adminOnly,(req,res,next)
 app.use('/api/groups',adminOnly);
 app.use('/api/preferences',adminOnly);
 app.get('/api/preferences',(req,res)=>res.json(agents.getPreferences(req.userId)));
-// The host's Claude subscription usage, for an admin and who a role lets see it (claudeUsage.js).
-const usageViewer=(req,res,next)=>{try{if(req.role==='admin'||roles.forAccount(req.userId)?.claudeUsage)return next();res.status(403).json({message:'Admin only'});}catch(e){next(e);}};
+// What an admin sees, and who a role lets see it, by the role as it is now.
+const viewer=permission=>(req,res,next)=>{try{if(req.role==='admin'||roles.forAccount(req.userId)?.[permission])return next();res.status(403).json({message:'你的角色看不到這一項。'});}catch(e){next(e);}};
+// How much each account uses CC Agent (usageStats.js). An admin has every active account's totals
+// and, for one account, its days, times and agents; whom a role lets see the statistics has the
+// other members' totals, and no admin's: up to the last midnight, so that asking again does not
+// tell when somebody is at it, and by the name they chose, never the one they sign in with (null).
+// While times in use are not recorded, a row has the agents' time at work in their place. Who is
+// shown is read again after counting.
+const chosenName=u=>u?.name&&u.name!==u.username?u.name:null;
+const {isActiveUser}=require('./services/userLifecycle');
+const accountNow=id=>require('./stores').usersDB.getAllData().find(u=>u._id===id);
+// Counting takes a moment: whether who asked still may see it is asked again after it.
+const stillMay=(req,permission)=>{const u=accountNow(req.userId);if(!isActiveUser(u)||u.role!==req.role||u.role!=='admin'&&!roles.forAccount(req.userId)?.[permission])throw agents.error('你的角色看不到這一項。',403);};
+app.get('/api/usage-stats',verifyToken,viewer('usageStats'),async(req,res,next)=>{try{
+ const admin=req.role==='admin';
+ const shown=()=>require('./stores').usersDB.getAllData().filter(u=>isActiveUser(u)&&(admin||u.role!=='admin'&&u._id!==req.userId));
+ const table=await agents.usageTable(shown().map(u=>u._id),req.query.days,!admin),recorded=agents.usageKept(),{range=null,since=null}=[...table.values()][0]||{};
+ stillMay(req,'usageStats');
+ const rows=shown().filter(u=>table.has(u._id)).map(u=>{
+  const use=table.get(u._id);
+  return {...(admin?{id:u._id,name:u.name||u.username}:{name:chosenName(u)}),messages:use.messages,...(recorded?{minutes:use.minutes,days:use.daysUsed,last:use.last}:{work:use.work})};
+ }).sort((a,b)=>(recorded?b.minutes-a.minutes:b.work-a.work)||b.messages-a.messages||(a.name||'').localeCompare(b.name||''));
+ res.set('Cache-Control','private, no-store');res.json({recorded,daily:!admin,range,since,rows});
+}catch(e){next(e);}});
+// Whether times in use are recorded, for what everybody's Settings page says about it, whatever
+// their role allows: what is kept about an account is its own to know.
+app.get('/api/auth/activity',verifyToken,(req,res)=>res.json({recorded:agents.usageKept()}));
+// The host's Claude subscription usage (claudeUsage.js).
 const claudeUsage=require('./claudeUsage').create({ratioFile:require('node:path').join(agents.stateRoot,'claude-usage-ratio.json'),keepFile:require('node:path').join(agents.stateRoot,'claude-usage-last.json'),live:()=>agents.claudeLimits(),loginFailed:()=>agents.loginFailed()});
-app.get('/api/claude-usage',verifyToken,usageViewer,async(req,res,next)=>{try{
+app.get('/api/claude-usage',verifyToken,viewer('claudeUsage'),async(req,res,next)=>{try{
  res.set('Cache-Control','private, no-store');const answer=await claudeUsage({fresh:req.query.fresh==='1'});
  if(!answer.error&&!answer.stale)agents.loginProven(answer.checkedAt);
  res.json(answer);
@@ -232,6 +258,14 @@ const account=(needActive)=>(req,res,next)=>{
 // how their work stands, is read below, where it is audited.
 const agentsOfAccount=uid=>agents.list(uid).map(({id,title,phase,access})=>({id,title,phase,access}));
 app.get('/api/agent-admin/users/:uid/agents',...adminOnlyChain,account(false),(req,res)=>res.json({conversations:agentsOfAccount(req.params.uid)}));
+// One account's use, for admins alone; another admin's agents are not named (their own to see).
+app.get('/api/agent-admin/users/:uid/usage',...adminOnlyChain,account(false),async(req,res,next)=>{try{
+ const {agents:mine,...use}=(await agents.usageTable([req.account._id],req.query.days)).get(req.account._id);
+ stillMay(req);
+ const now=accountNow(req.account._id);if(!now)throw agents.error('User not found',404);
+ const theirs=now.role==='admin'&&now._id!==req.userId;
+ res.set('Cache-Control','private, no-store');res.json({name:now.name||now.username,...use,agents:theirs?null:mine});
+}catch(e){next(e);}});
 // An admin at a member's agent: reading it, writing into it, starting and pausing it. Only a
 // member's, by the role its account has now: another admin's stays theirs, and one's own is on
 // one's own list. What is written is marked as the admin's from the sign-in (agentStore sentBy);
@@ -253,7 +287,7 @@ function looked(req,action,x){
 }
 // The name they chose to be shown by, never the one they sign in with (which an account without
 // a display name has for its name).
-const adminName=req=>{const {name,username}=req.principal||{};return name&&name!==username?name:'Admin';};
+const adminName=req=>chosenName(req.principal)||'Admin';
 app.get(ADMIN_VIEW,...memberAgent(false),(req,res,next)=>{try{
  const limit=req.query.limit===undefined?undefined:Number(req.query.limit);
  if(limit!==undefined&&!Number.isInteger(limit))throw agents.error('limit 必須是整數',400);
