@@ -3,6 +3,7 @@
 // off shows up in an open conversation at once instead of after a reload.
 import {ref} from 'vue';
 import {api} from './api.js';
+import {takeClaudeModels} from './agent-models.js';
 
 export const compactThreshold = ref(5);
 // What a handoff carries and whether one by hand asks first.
@@ -90,6 +91,7 @@ function absorb(preferences) {
   takeTabs(preferences);
   takeNavHidden(preferences.navHidden);
   scopedAgents.value = typeof preferences.scopedAgents === 'boolean' ? preferences.scopedAgents : null;
+  takeClaudeModels(preferences.claudeModels);
   preferencesLoaded.value = true;
   return preferences;
 }

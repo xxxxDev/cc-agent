@@ -93,7 +93,7 @@ import {computed,reactive,ref,watch} from 'vue';import {api} from '../js/api.js'
 import {preferencesLoaded,scopedAgents} from '../js/agentPreferences.js';
 // What a folded field says about itself: how much is in it.
 const lengthLabel=text=>{const n=Array.from(String(text||'')).length;return n?n.toLocaleString()+' '+ct('字'):ct('未填');};
-import {models,efforts,modelLabel,effortLabel} from '../js/agent-models.js';
+import {models,efforts,newestClaude,modelLabel,effortLabel} from '../js/agent-models.js';
 const props=defineProps({modelValue:{type:Object,required:true},collapsed:{type:Boolean,default:true},foldText:{type:Boolean,default:false},admin:{type:Boolean,default:false},showAccess:{type:Boolean,default:false},accessOnly:{type:Boolean,default:false},readonly:{type:Boolean,default:false},allowFull:{type:Boolean,default:false},programs:{type:Boolean,default:true}}),emit=defineEmits(['update:modelValue','engine-change']);
 // Access lists are edited as one entry per line. The typed text is kept as typed
 // (a trailing newline included) and only re-read from the model when the model
@@ -121,7 +121,7 @@ const effortOptions=computed(()=>efforts(props.admin,props.modelValue.effort));
 // A saved model that is not a Claude model is offered the newest Opus instead.
 watch([modelOptions,preferencesLoaded,()=>props.modelValue.model],([list])=>{
  if(props.readonly||props.accessOnly||!props.allowFull||!preferencesLoaded.value||list.includes(props.modelValue.model))return;
- emit('update:modelValue',{...props.modelValue,model:list.includes('claude-opus-5-5')?'claude-opus-5-5':list[0]});
+ emit('update:modelValue',{...props.modelValue,model:list.includes(newestClaude('opus'))?newestClaude('opus'):list[0]});
 },{immediate:true});
 function set(key,value){emit('update:modelValue',{...props.modelValue,[key]:value});}
 // A model or effort the person picked, as opposed to one filled in: the page may want to say what that does.

@@ -13,6 +13,7 @@ const os = require('node:os');
 
 const terminalTurns = require('./terminalTurns');
 const backgroundHealth = require('./backgroundHealth');
+const claudeModels = require('./claudeModels');
 const PROJECTS = path.join(os.homedir(), '.claude', 'projects');
 
 // US$ per million tokens, as [input, output, cache read if not a tenth of input].
@@ -26,6 +27,9 @@ const PROJECTS = path.join(os.homedir(), '.claude', 'projects');
 // A turn is priced by the model that answered it, so a conversation that moved
 // from one model to another is the sum of each at its own price.
 const PRICES = {
+  // Opus 5.6 and Sonnet 5.6 from Anthropic's pricing page, cache reads at 0.05x input.
+  'claude-opus-5-6': [4, 20, 0.2],
+  'claude-sonnet-5-6': [2, 10, 0.1],
   'claude-opus-5-5': [4, 20, 0.2],
   'claude-opus-5': [5, 25],
   // Claude Code 2.1.293's model catalog, each checked against the
@@ -50,9 +54,9 @@ function priceOf(model) {
   if (!model) return null;
   const bare = String(model).replace(/\[[^\]]*\]$/, ''); // claude-opus-5[1m] is priced as claude-opus-5
   if (PRICES[bare]) return PRICES[bare];
-  // The longest name first, so a dated claude-opus-5-5-… is not taken for Opus 5.
-  const family = Object.keys(PRICES).sort((a, b) => b.length - a.length).find(name => bare.startsWith(name)); // claude-haiku-4-5-20251001
-  return family ? PRICES[family] : null;
+  // A dated name is its model's: claude-haiku-4-5-20251001. Any other name is another model
+  // (claude-opus-5-7 is not Opus 5), priced as Claude Code itself does, or not at all.
+  return PRICES[bare.replace(/-\d{8}$/, '')] || claudeModels.price(bare);
 }
 
 function messageCost(usage, model, serviceTier) {

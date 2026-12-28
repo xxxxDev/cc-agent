@@ -21,7 +21,7 @@ import {viewingGroup,groups as chatGroups,loadGroups} from './groups.js';
 import {ref,computed,onMounted,onUnmounted,nextTick,watch} from 'vue';
 import {loadUsage} from './usage.js';
 import {secondClock} from './secondClock.js';
-import {SOURCES} from './agent-models.js';
+import {SOURCES,newestClaude} from './agent-models.js';
 import {defaultAvatar} from './avatarShape.js';
 import {listDetailActive} from './listDetail.js';
 import {refuseDrop,wasRefused} from './sourceFence.js';
@@ -79,7 +79,7 @@ let historyPageRun=0,wheelGestureUsed=false,wheelGestureTimer=0,touchHistoryGest
 const preferenceTerminalSwitch=agentPreferences.terminalSwitch;
 // An admin's new agent starts on the newest Opus at medium, a member's on Sonnet at
 // high; every new agent starts scoped, and full access is switched on by an admin.
-const blankProfile=(forNew)=>{const admin=forNew&&user.value?.role==='admin';return {title:'',description:'',memory:'',model:admin?'claude-opus-5-5':'claude-sonnet-5-5',effort:admin?'medium':'high',...(admin?{access:{allow:[],exclude:[],domains:[]}}:{})};};
+const blankProfile=(forNew)=>{const admin=forNew&&user.value?.role==='admin';return {title:'',description:'',memory:'',model:newestClaude(admin?'opus':'sonnet'),effort:admin?'medium':'high',...(admin?{access:{allow:[],exclude:[],domains:[]}}:{})};};
 const newProfile=ref(blankProfile()),profileDraft=ref(blankProfile()),profileSaving=ref(false);
 // The draft as it was taken or last saved: changed from it, the save button lights and
 // closing asks first.

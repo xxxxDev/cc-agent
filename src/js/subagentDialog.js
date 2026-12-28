@@ -3,9 +3,8 @@
 // the server checks.
 import {f7} from 'framework7-vue';
 import {ct} from './agent-i18n.js';
-import {modelLabel,effortLabel} from './agent-models.js';
+import {modelLabel,effortLabel,claudeModels} from './agent-models.js';
 
-const MODELS=['claude-fable-5-2','claude-opus-5-5','claude-sonnet-5-5','claude-haiku-5-5'];
 const EFFORTS=['low','medium','high','xhigh','max'];
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
 
@@ -18,7 +17,7 @@ export function subagentLabel(s){
 // own: undefined for the admin page; {follow:boolean} for one agent. okText names the
 // button that hands the choice to save: in Agent Profile it only goes into the draft.
 export function editSubagents({title,text,value,own,save,okText}){
- const v={model:'',lock:false,effort:'',...(value||{})};
+ const v={model:'',lock:false,effort:'',...(value||{})},MODELS=claudeModels.value.admin;
  const option=(id,label,sel)=>`<option value="${esc(id)}"${id===sel?' selected':''}>${esc(label)}</option>`;
  const models=option('',ct('不指定'),v.model)+(v.model&&!MODELS.includes(v.model)?[v.model,...MODELS]:MODELS).map(m=>option(m,modelLabel(m),v.model)).join('');
  const efforts=option('',ct('不指定'),v.effort)+EFFORTS.map(e=>option(e,effortLabel(e),v.effort)).join('');

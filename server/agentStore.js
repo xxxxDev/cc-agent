@@ -7,7 +7,7 @@ const attachments=require('./attachments');
 const agentProfile=require('./agentProfile');
 const checklists=require('./checklists');
 const terminalPrompt=require('./terminalPrompt');
-const transcript=require('./transcript');const scopeHooks=require('./scopeHooks');const contextUsage=require('./contextUsage');const modelFollow=require('./modelFollow');const terminalFiles=require('./terminalFiles');
+const transcript=require('./transcript');const scopeHooks=require('./scopeHooks');const contextUsage=require('./contextUsage');const claudeModels=require('./claudeModels');const modelFollow=require('./modelFollow');const terminalFiles=require('./terminalFiles');
 const compactScreen=require('./compactScreen');
 const offThread=require('./offThread');
 const slashCommands=require('./slashCommands');
@@ -314,7 +314,7 @@ function create(owner,{title,description='',memory='',model,effort,mode='claude'
  if(Object.hasOwn(rest,'launchCommand'))throw error('Agents start with native claude; launchCommand is not supported',400);
  // An admin's agent starts on the newest Opus at medium, a member's on Sonnet at high.
  const admin=callerRole==='admin';
- if(model===undefined)model=admin?'claude-opus-5-5':'claude-sonnet-5-5';
+ if(model===undefined)model=admin?claudeModels.opus():claudeModels.sonnet();
  if(effort===undefined)effort=admin?'medium':'high';
  // A scope at creation is an admin's, like any scope; full access is then honoured
  // only while the owner is an active admin (launchAccess).
@@ -3999,7 +3999,7 @@ function monitorSample(now=Date.now()){
  monitor.sample(agents);return agents;
 }
 setInterval(()=>{try{monitorSample();}catch{}},60_000).unref();
-function getPreferences(owner){return {groupsTab:groupsTabOn(),adminTab:adminTabOn(),...(platform.isWin?{scopedAgents:false}:{}),wrapUp:wrapUpSettings(ownerLanguage(owner)),archiveRetentionDays:archiveRetentionDays(),checklistRetentionDays:checklistRetentionDays(),uploadMaxMb:uploadMaxMb(),uploadChoicesMb:attachments.UPLOAD_CHOICES_MB,navOrder:navOrder(),navHidden:navHidden(),phoneNavOrder:phoneNavOrder(),phoneNavCount:phoneNavCount(),compactThreshold:state.agentSettings?.compactThreshold??5,handoff:handoffSetting(),subagents:subagentDefault(),autoCompact:autoCompactDefault(),autoCompactPresets:AUTO_COMPACT_PRESETS,terminalSwitch:state.agentSettings?.terminalSwitch===true,openView:state.agentSettings?.openView==='terminal'?'terminal':'chat',terminalTheme:state.agentSettings?.terminalTheme==='cc-agent'?'cc-agent':'computer',shellTabs:shellTabsOn(),directLink:directLinkOn(),transcriptSwitch:state.agentSettings?.transcriptSwitch===true};}
+function getPreferences(owner){return {claudeModels:{admin:claudeModels.current().admin,member:claudeModels.current().member},groupsTab:groupsTabOn(),adminTab:adminTabOn(),...(platform.isWin?{scopedAgents:false}:{}),wrapUp:wrapUpSettings(ownerLanguage(owner)),archiveRetentionDays:archiveRetentionDays(),checklistRetentionDays:checklistRetentionDays(),uploadMaxMb:uploadMaxMb(),uploadChoicesMb:attachments.UPLOAD_CHOICES_MB,navOrder:navOrder(),navHidden:navHidden(),phoneNavOrder:phoneNavOrder(),phoneNavCount:phoneNavCount(),compactThreshold:state.agentSettings?.compactThreshold??5,handoff:handoffSetting(),subagents:subagentDefault(),autoCompact:autoCompactDefault(),autoCompactPresets:AUTO_COMPACT_PRESETS,terminalSwitch:state.agentSettings?.terminalSwitch===true,openView:state.agentSettings?.openView==='terminal'?'terminal':'chat',terminalTheme:state.agentSettings?.terminalTheme==='cc-agent'?'cc-agent':'computer',shellTabs:shellTabsOn(),directLink:directLinkOn(),transcriptSwitch:state.agentSettings?.transcriptSwitch===true};}
 function setPreferences(owner,{groupsTab,adminTab,shellTabs,compactThreshold,handoff,subagents,autoCompact,terminalSwitch,openView,terminalTheme,transcriptSwitch,archiveRetentionDays:retention,checklistRetentionDays:listRetention,uploadMaxMb:uploadMb,wrapUp,navOrder:nav,phoneNavOrder:phoneNav,phoneNavCount:phoneCount,navHidden:hidden,directLink,...rest}={}){let shellTabsWarning='';
  // Unsupported settings are refused, never ignored.
  if(Object.keys(rest).length)throw error('不支援的設定：'+Object.keys(rest).join(', '));
