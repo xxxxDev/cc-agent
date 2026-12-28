@@ -2316,14 +2316,30 @@ function syncTerminalPrompt(c){
   takeTerminalPrompt(c,g,prompt);
  }).catch(()=>{}).finally(()=>capturing.delete(c.id));
 }
+// The screen, then its pane's mode and id, in one tmux call. A terminal that does not say
+// them (psmux on Windows) has the agent's one pane.
+const PANE_SAID=/(?:^|\n)([01]) (%\d+)\s*$/;
+function screenNow(g){
+ const out=execFileSync('tmux',['-L',tmuxSocket,'capture-pane',...platform.CAPTURE,g.tmux,...(platform.isWin?[]:[';','display-message','-p','-t',g.tmux,'#{pane_in_mode} #{pane_id}'])],{encoding:'utf8',timeout:2000});
+ const said=PANE_SAID.exec(out);
+ return said?{screen:out.slice(0,said.index+1),scrolled:said[1]==='1',pane:said[2]}:{screen:out,scrolled:false,pane:g.tmux};
+}
 // A notice CC Agent answers itself (terminalPrompt AUTO_CONTINUE): Enter, once for what is on
-// the screen now, kept in the monitor log. No card and no push.
+// the screen now, kept in the monitor log. No card and no push. The notice was read off this
+// thread, and what stands there may have changed since (answered at the terminal, a menu, a
+// draft): it is read again right before the key, and only the same notice gets it. What cannot
+// be read, or is scrolled back, is left to the owner as the notice's card.
 const noticeAt=new Map();
 function continueNotice(c,g,prompt){
  // Once per notice in a while: a screen read before the Enter landed shows it again.
- const was=noticeAt.get(c.id);if(was?.key===prompt.key&&Date.now()-was.at<15000)return;noticeAt.set(c.id,{key:prompt.key,at:Date.now()});
+ const was=noticeAt.get(c.id);if(was?.key===prompt.key&&Date.now()-was.at<15000)return;
+ let seen,now;
+ try{seen=screenNow(g);now=terminalPrompt.parse(seen.screen);}catch{seen=null;}
+ if(!seen||seen.scrolled){takeTerminalPrompt(c,g,prompt);return;}
+ if(!now?.autoContinue||now.key!==prompt.key){takeTerminalPrompt(c,g,now);return;}
+ noticeAt.set(c.id,{key:prompt.key,at:Date.now()});
  promptGeneration.set(c.id,(promptGeneration.get(c.id)||0)+1);prompts.delete(c.id);
- try{execFileSync('tmux',['-L',tmuxSocket,'send-keys','-t',g.tmux,'Enter'],{timeout:2000});monitor.event('notice-continued',c,g,{title:prompt.title});}
+ try{execFileSync('tmux',['-L',tmuxSocket,'send-keys','-t',seen.pane,'Enter'],{timeout:2000});monitor.event('notice-continued',c,g,{title:prompt.title});}
  catch(e){console.error(`notice for ${c.id}: ${e.message}`);}
 }
 function takeTerminalPrompt(c,g,prompt){
