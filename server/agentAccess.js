@@ -143,8 +143,8 @@ function normalize(input) {
     ...(() => { const unsandboxed = unsandboxedCommands.list(input.unsandboxed); return unsandboxed.length ? { unsandboxed } : {}; })(),
     // Full access: no scope at all, the agent runs
     // like the owner's own terminal. Present only when on, so every scope stored
-    // before it reads the same. Only on an agent an admin owns, and never in a
-    // template (agentStore.js enforces both).
+    // before it reads the same. Only on an agent an admin owns, and in a
+    // template only one an admin alone makes agents from (agentStore.js enforces both).
     ...(input.full === true ? { full: true } : {}),
   };
 }
@@ -193,6 +193,17 @@ function beyond(input, limit, held) {
   return [...list(input?.allow), ...list(input?.readOnly)].some((f) => !known.includes(f) && !folders.includes(runtimeTools.located(absolute(f))));
 }
 
+// Whoever may write a folder may put a link in place of one inside it, so a role or a template
+// lists none inside (or the same as) one it may write: [inner, outer] of the first such pair.
+function nested({ allow, readOnly = [] }) {
+  const listed = [...allow, ...readOnly];
+  for (const [i, inner] of listed.entries()) {
+    const outer = allow.find((f, j) => j !== i && runtimeTools.inside(inner, f));
+    if (outer) return [inner, outer];
+  }
+  return null;
+}
+
 const same = (a, b) => JSON.stringify(normalize(a)) === JSON.stringify(normalize(b));
 
-module.exports = { normalize, of, same, covers, capped, beyond, allowedFolder, website, mcpServer, protectedRoots, absolute, within, LIMIT };
+module.exports = { normalize, of, same, nested, covers, capped, beyond, allowedFolder, website, mcpServer, protectedRoots, absolute, within, LIMIT };

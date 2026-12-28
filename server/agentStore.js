@@ -354,6 +354,82 @@ function createOwn(owner,{title,description,memory,model,effort,access,mode='cla
 // Whether a member may change or delete this one of theirs: they made it, and their role
 // still lets them make agents. One an admin made is the admin's.
 const mayManage=c=>!!c.selfMade&&!!roles.forAccount(c.owner)?.create;
+// Templates: an Agent Profile with a scope and files, which an admin keeps and agents are made
+// from: by an admin for any account, for every new account (autoProvision), or by the accounts
+// of the roles it is open to (roles: 'user' and custom role ids), one each at a time. An agent
+// takes what the template holds then; a template changed or deleted later changes no agent.
+// It is an admin's agent, not selfMade: its scope is not held to the role's limit, and only an
+// admin changes or deletes it. Full access and programs outside the sandbox are for a template
+// an admin alone makes agents from.
+const MAX_TEMPLATES=50;
+const templateFiles=require('./templateFiles').create({stateRoot});
+const templates=()=>(Array.isArray(state.agentSettings?.agentTemplates)?state.agentSettings.agentTemplates:[]).map(t=>({files:[],roles:[],version:0,...t,access:agentAccess.of(t)}));
+const templateFor=id=>{const t=templates().find(t=>t.id===id);if(!t)throw error('這個範本已經不在了。',404);return t;};
+const madeFrom=t=>state.conversations.filter(c=>!c.archived&&c.templateId===t.id);
+const templateView=({filesDir,...t})=>({...t,agents:madeFrom(t).length});
+const beyondScope=access=>!!(access.full||access.unsandboxed?.length);
+const templateList=()=>templates().map(templateView);
+function saveTemplate(id,input={}){
+ const all=templates(),now=id==='new'?null:templateFor(id);
+ // A form opened before another admin's save would put back what that one took away.
+ if(now&&input.version!==now.version)throw error('這個範本剛剛被改過，請關閉後重新打開再改。',409);
+ if(!now&&all.length>=MAX_TEMPLATES)throw error('範本最多 50 個，請先刪除不用的',409);
+ const p=agentProfile.validate({title:input.title,description:input.description??'',memory:input.memory??'',model:input.model,effort:input.effort,access:input.access??{}},now||{},'admin');
+ // Folders are kept by where they really are, as a role's are (services/roles.js).
+ const real=list=>[...new Set((list||[]).map(f=>runtimeTools.located(agentAccess.absolute(f))))];
+ const access=agentAccess.normalize({...p.access,allow:real(p.access.allow),readOnly:real(p.access.readOnly),exclude:real(p.access.exclude)});
+ // A role deleted since goes with the next save; one that never was is refused.
+ const [inside,around]=agentAccess.nested(access)||[];
+ if(inside)throw error('範本的一個資料夾在它可以寫入的另一個裡面，請改成彼此不重疊的資料夾：\n'+inside+'\n'+around,400);
+ const autoProvision=input.autoProvision===true,there=r=>r==='user'||!!roles.defaultRoles().get(r);
+ if(!Array.isArray(input.roles??[])||(input.roles||[]).some(r=>!there(r)&&!now?.roles.includes(r)))throw error('這個角色已經不在了。',400);
+ const open=[...new Set((input.roles||[]).filter(there))];
+ if(beyondScope(access)&&(autoProvision||open.length))throw error('有完整權限或沙盒外程式的範本，只能由管理員自己建立 Agent，不能自動建立，也不能開放給角色。',400);
+ assertProgramsSafe(null,access);
+ const t={id:now?.id||randomUUID(),version:(now?.version||0)+1,title:p.title,description:p.description,memory:p.memory,model:p.model,effort:p.effort,access,autoProvision,roles:open};
+ const kept=templateFiles.take(t.id,input.files??[],state.conversations.filter(o=>!gone(o)).flatMap(o=>heldScope(o).allow||[]).map(expandHome));
+ Object.assign(t,{files:kept.files,...(kept.dir?{filesDir:kept.dir}:{})});
+ try{setTemplates(now?all.map(x=>x.id===t.id?t:x):[...all,t]);}catch(e){if(kept.dir)templateFiles.drop(kept.dir);throw e;}
+ templateFiles.clear(t.id,kept.dir);
+ return templateView(t);
+}
+function setTemplates(list){const before=state.agentSettings;state.agentSettings={...before,agentTemplates:list};try{saveSettings();}catch(e){state.agentSettings=before;throw e;}}
+function deleteTemplate(id){const t=templateFor(id);setTemplates(templates().filter(x=>x.id!==t.id));templateFiles.clear(t.id);return templateView(t);}
+// The templates an account may make an agent from now: every one for an admin; for a member
+// the ones open to their role, each with the agent they have from it.
+function openTemplates(owner){
+ const all=templates(),me=all.length?activeOwner(owner):null;if(!me)return [];
+ const role=me.role==='admin'?null:roles.roleOf(me)?.id||'user';
+ return all.filter(t=>!role||(t.roles.includes(role)&&!beyondScope(t.access))).map(t=>({id:t.id,title:t.title,description:t.description,agent:role&&madeFrom(t).find(c=>c.owner===owner&&c.templateOwn)?.id||null}));
+}
+// An agent from a template, started at once. A folder of it that is no longer where the template
+// had it (a link put in its place) refuses it, whoever asks: an admin saves the template again
+// once it is right. own: a member's own doing, at a time they choose,
+// so its folders are looked at as a grant's are, and one is left out of a start once it is not
+// where the template had it (accessBy 'template', scopeOf).
+function provision(owner,templateId,{own=false}={}){
+ const t=templateFor(templateId);assertAgentsOn(owner);
+ const moved=[...t.access.allow,...(t.access.readOnly||[])].filter(f=>runtimeTools.located(agentAccess.absolute(f))!==f);
+ if(own){
+  const mine=openTemplates(owner).find(x=>x.id===t.id);
+  if(!mine)throw error('這個範本沒有開放給你的角色。',403);
+  if(mine.agent)throw error('你已經有一個由這個範本建立的 Agent。',409);
+  if(moved.length)throw error('這個範本的資料夾有變動，請聯絡 CC Agent 管理員。',409);
+  assertOwnSafe({owner},t.access,false);
+  try{for(const f of t.access.allow)assertNotNested({owner},f,true);for(const f of t.access.readOnly||[])assertNotNested({owner},f,false);}catch{throw error('這個資料夾和另一個 Agent 的設定衝突，請聯絡 CC Agent 管理員。',400);}
+ }
+ if(moved.length)throw error('範本的資料夾已經不在保存時的位置，可能被換成連結。請檢查後重新保存範本：\n'+moved.join('\n'),409);
+ const c=create(owner,{title:t.title,description:t.description,memory:t.memory,model:t.model,effort:t.effort,access:t.access},'admin');
+ c.templateId=t.id;if(own)Object.assign(c,{templateOwn:true,accessBy:'template'});
+ save(c);
+ try{if(t.filesDir)templateFiles.give(t.filesDir,referenceDir(c));}catch(e){console.error(`files of template ${t.id} not given to ${c.id}: ${e.message}`);add(c,'system','範本的參考檔案沒有放進這個 Agent，請管理員重新保存範本後再建立一次。');save(c);}
+ try{launch(c);}catch(e){console.error(`agent ${c.id} from a template did not start: ${e.message}`);}
+ return c;
+}
+function provisionNewAccount(owner){
+ if(roles.agentsOf(owner)==='off')return [];
+ return templates().filter(t=>t.autoProvision).flatMap(t=>{try{return [provision(owner,t.id)];}catch(e){console.error(`template ${t.id} for the new account ${owner}: ${e.message}`);return [];}});
+}
 // Agents stay where their owner put them unless the owner turns automatic sorting
 // on, which puts the latest conversation first (off by default, so the list no longer jumps around). Kept per person, since each
 // person has their own list. An agent never placed by hand sits at the top, newest
@@ -495,6 +571,8 @@ const memberLimits=owner=>roles.forAccount(owner);
 // is, as on an agent the admin made.
 function scopeOf(c,limit){
  const access=agentAccess.of(c);
+ // A template's, taken by a member (provision): as it is, but for a folder that is no longer there.
+ if(c.accessBy==='template')return agentAccess.capped(access,{allow:[],readOnly:[],domains:access.domains,mcp:access.mcp||[]},access);
  if(!c.selfMade||c.accessBy==='admin')return access;
  if(limit===undefined)try{limit=roles.forAccount(c.owner)?.scope;}catch{limit=roles.USER.scope;}
  return limit?agentAccess.capped(access,limit,c.accessAdded):access;
@@ -549,7 +627,7 @@ function launchAccess(c){
  // launches without that folder, logged. For one a member made, nor another agent's read-only
  // folder: its role may have been widened since that one was given.
  if(!access.full&&access.allow.length){
-  const others=state.conversations.filter(o=>o.id!==c.id&&!gone(o)).flatMap(o=>{const a=heldScope(o);return a.full?[]:[...(c.selfMade?a.readOnly||[]:[]).map(expandHome),...(a.unsandboxed||[]).flatMap(entry=>{const r=unsandboxedCommands.inspect(entry,{writable:[workspaceOf(o)]});return r.problem?[]:r.dirs;})];});
+  const others=state.conversations.filter(o=>o.id!==c.id&&!gone(o)).flatMap(o=>{const a=heldScope(o);return a.full?[]:[...(c.selfMade||c.accessBy==='template'?a.readOnly||[]:[]).map(expandHome),...(a.unsandboxed||[]).flatMap(entry=>{const r=unsandboxedCommands.inspect(entry,{writable:[workspaceOf(o)]});return r.problem?[]:r.dirs;})];});
   if(others.length){const kept=access.allow.filter(a=>!writesInto(counted({allow:[a],exclude:access.exclude},membersOwn(c)),others));if(kept.length<access.allow.length){console.error(`folders left out for ${c.id}: another agent runs a program there outside the sandbox, or may only read it`);access.allow=kept;}}
  }
  // Read-only folders that now sit over a program's project folder (a program allowed
@@ -3446,7 +3524,10 @@ function archivedFor(id){const c=state.conversations.find(x=>x.id===id&&x.archiv
 // start would move it to a new session instead.
 // Checked again as a scope being saved (assertProgramsSafe): while it was archived another
 // agent may have been given its program's folder, or a read-only folder over it. Refused, and it stays archived, until that is put right.
-function restoreArchived(id){const c=archivedFor(id);assertProgramsSafe(c,agentAccess.of(c));c.archived=false;c.pendingRotation=false;delete c.rotationDue;delete c.archivedAt;delete c.keepArchived;c.updatedAt=new Date().toISOString();save(c);return c;}
+function restoreArchived(id){const c=archivedFor(id);
+ // A member has one agent of their own from a template at a time (provision).
+ if(c.templateOwn&&state.conversations.some(o=>o.owner===c.owner&&!o.archived&&o.templateOwn&&o.templateId===c.templateId))throw error('這個帳號已經有一個由同一個範本建立的 Agent，請先刪除那一個再還原。',409);
+ assertProgramsSafe(c,agentAccess.of(c));c.archived=false;c.pendingRotation=false;delete c.rotationDue;delete c.archivedAt;delete c.keepArchived;c.updatedAt=new Date().toISOString();save(c);return c;}
 // Purged now, from its page, instead of waiting for the setting: exactly what the sweep does to one that is due, and only
 // to one already deleted.
 function purgeArchived(id){
@@ -3465,7 +3546,7 @@ function archiveFor(owner,id){const c=get(id,owner);if(c.archived)return c;stop(
 // but for what an admin granted on top while it is still there (accessAdded).
 const ADDED=['allow','readOnly','domains'];
 function scopeSetBy(c,callerRole){
- if(!c.selfMade)return;
+ if(!c.selfMade&&c.accessBy!=='template')return;
  if(callerRole==='admin'){c.accessBy='admin';delete c.accessAdded;return;}
  delete c.accessBy;
  if(c.accessAdded)c.accessAdded=Object.fromEntries(ADDED.map(k=>[k,(c.accessAdded[k]||[]).filter(x=>c.access[k]?.includes(x))]));
@@ -4258,7 +4339,7 @@ function planGrant(conversationId,{folder,website,readOnly,confirmRisky,privateS
  const typed=typeof folder==='string'&&folder.trim()?agentAccess.allowedFolder(folder):typeof website==='string'&&website.trim()?agentAccess.website(website):typeof readOnly==='string'&&readOnly.trim()?agentAccess.allowedFolder(readOnly):null;
  // Stored as granted (a link stays a link); the confirmation shows where it leads (resolvedFolder).
  // On a scope the member set, stored as that place itself, which every start compares (agentAccess.capped).
- const entry=typed&&!website&&c.selfMade&&c.accessBy!=='admin'?agentAccess.allowedFolder(runtimeTools.located(agentAccess.absolute(typed))):typed;
+ const entry=typed&&!website&&(c.accessBy==='template'||c.selfMade&&c.accessBy!=='admin')?agentAccess.allowedFolder(runtimeTools.located(agentAccess.absolute(typed))):typed;
  if(!entry)throw error('Grant exactly one folder, read-only folder or website');
  // Too broad, or a folder whose files the shell, the system or a tool reads or runs: granted
  // only once the admin confirmed it knowing so; judged as typed and as the disk knows it, and
@@ -5295,7 +5376,7 @@ try{reconcileGrants();}catch(e){console.error('granted reports:',e.message);}
 // attachments.thumbsDirectory, the next time the file list shows them.
 function dropOldThumbs(){for(const c of state.conversations){try{const old=path.join(attachments.directory(stateRoot,c),'thumbs');if(fs.lstatSync(old).isDirectory())fs.rmSync(old,{recursive:true,force:true});}catch{}}}
 try{dropOldThumbs();}catch(e){console.error('old stills:',e.message);}
-module.exports={createOwn,mayManage,scopeWaits,MAX_SELF_MADE,LIMIT_LOOKS_MS,pollLost,resendUnreceived,monitorSample,DELIVERY_CHECK_MS,uploadMaxMb,uploadMaxBytes,shellTabsOn,directLinkOn,ownerIsActiveAdmin,restartByOwner,processesGone,channelOff,CHANNEL_OFF_GAP_MS,conversationFiles,removeSentFile,withoutPaths,shells,TERMINAL_KEEP_DAYS,attachTerminalFile,terminalFileAccess,mirrorTerminal,followSessionModel,claudeLimits,diagnosticReports:diagnostics,pendingDiagnosticNotifications:()=>diagnostics.pending(),markDiagnosticsNotified:ids=>{diagnostics.markNotified(ids);},CHECKLIST_RETENTION_CHOICES,checklistRetentionDays,loginShutdown:signal=>claudeLogin.shutdown(signal),loginView:()=>claudeLogin.view(),loginStart:()=>claudeLogin.start(),loginCode:text=>claudeLogin.code(text),loginCancel,loginResend,loginFailed,loginProven,reviveSilentChannels,peerLinkDigest,peerExchange,peerKey,peerLink,peerConfig,peerWidens,setPeerConfig,peerDraft,peerView,relaunchMarked,tmuxSocket,subagentList,runLimitResumes,runWrapUps,setWrapUp,mentionsFor,commandInGroup,groupList,reorderGroups,groupFor,groupView,createGroup,updateGroup,removeGroup,updateGroupChecklist,sendToGroup,searchGroup,groupRequestStatus,deliverGroups,chooseTerminalOption,updateChecklist:(c,data,by)=>{const r=checklists.apply(c,data,by);save(c);return r;},syncAllRelays,scopeSettled,syncRelays,chaseReplies,RELAY_WAIT_MS,scheduleCheckList,schedulesFor,addSchedule,approveSchedule,updateSchedule,removeSchedule,rejectSchedule,runSchedules,runScheduleNow,testSchedule,SCHEDULE_WAIT_MS,pendingScheduleNotifications,markScheduleNotified,searchMessages,runCommand,commandsFor,setThreshold,setSubagents,applyAgentSubagents,applySubagentDefault,subagentEnv,setAutoCompact,applyAgentAutoCompact,profileRestartNeeds,applyAgentRestart,applyAutoCompactDefault,autoCompactEnv,AUTO_COMPACT_PRESETS,listPreferences,setListPreferences,setAvatar,clearAvatar,avatarLocation,AVATAR_MAX_BYTES,clearFullAccessFor,pendingReportNotifications,markReportsNotified,markReportsQueuing,markReportsDelivered,archiveFor,setAccessFor,accessReports:()=>reports.list().map(reportView),accessReport:id=>{const r=reports.get(id);if(!r)throw error('找不到這張報告單',404);return reportView(r);},resolvedFolder,decideReport,grantFromReport,dismissNotNeeded,dismissFormerlySelfResolved,grantAccess,reconcile,reconnect,purgeOwner,sweepRetention,stopAgentsOf,bridgeActions:()=>[...BRIDGE_ACTIONS],archivedList,restoreArchived,keepArchived,purgeArchived,archiveRetentionDays,RETENTION_MAX_DAYS,UNSENT_ATTACHMENT_HOURS,STALE_MS,STARTUP_SLOW_MS,STARTUP_LIMIT_MS,messageTranscript,importHistory,interrupt,sendNow,markViewing,markAllRead,isViewing,attachableFolders,MESSAGE_PAGE,updateProfile,reorder,pendingNotifications,getPreferences,setPreferences,decidePermission,confirmWorkspace,confirmChannel,compact,stateRoot,create,get,list,publicView,launch,stop,send,rotate,bridge,byToken,active,save,error};
+module.exports={createOwn,mayManage,templateList,saveTemplate,deleteTemplate,openTemplates,provision,provisionNewAccount,scopeWaits,MAX_SELF_MADE,LIMIT_LOOKS_MS,pollLost,resendUnreceived,monitorSample,DELIVERY_CHECK_MS,uploadMaxMb,uploadMaxBytes,shellTabsOn,directLinkOn,ownerIsActiveAdmin,restartByOwner,processesGone,channelOff,CHANNEL_OFF_GAP_MS,conversationFiles,removeSentFile,withoutPaths,shells,TERMINAL_KEEP_DAYS,attachTerminalFile,terminalFileAccess,mirrorTerminal,followSessionModel,claudeLimits,diagnosticReports:diagnostics,pendingDiagnosticNotifications:()=>diagnostics.pending(),markDiagnosticsNotified:ids=>{diagnostics.markNotified(ids);},CHECKLIST_RETENTION_CHOICES,checklistRetentionDays,loginShutdown:signal=>claudeLogin.shutdown(signal),loginView:()=>claudeLogin.view(),loginStart:()=>claudeLogin.start(),loginCode:text=>claudeLogin.code(text),loginCancel,loginResend,loginFailed,loginProven,reviveSilentChannels,peerLinkDigest,peerExchange,peerKey,peerLink,peerConfig,peerWidens,setPeerConfig,peerDraft,peerView,relaunchMarked,tmuxSocket,subagentList,runLimitResumes,runWrapUps,setWrapUp,mentionsFor,commandInGroup,groupList,reorderGroups,groupFor,groupView,createGroup,updateGroup,removeGroup,updateGroupChecklist,sendToGroup,searchGroup,groupRequestStatus,deliverGroups,chooseTerminalOption,updateChecklist:(c,data,by)=>{const r=checklists.apply(c,data,by);save(c);return r;},syncAllRelays,scopeSettled,syncRelays,chaseReplies,RELAY_WAIT_MS,scheduleCheckList,schedulesFor,addSchedule,approveSchedule,updateSchedule,removeSchedule,rejectSchedule,runSchedules,runScheduleNow,testSchedule,SCHEDULE_WAIT_MS,pendingScheduleNotifications,markScheduleNotified,searchMessages,runCommand,commandsFor,setThreshold,setSubagents,applyAgentSubagents,applySubagentDefault,subagentEnv,setAutoCompact,applyAgentAutoCompact,profileRestartNeeds,applyAgentRestart,applyAutoCompactDefault,autoCompactEnv,AUTO_COMPACT_PRESETS,listPreferences,setListPreferences,setAvatar,clearAvatar,avatarLocation,AVATAR_MAX_BYTES,clearFullAccessFor,pendingReportNotifications,markReportsNotified,markReportsQueuing,markReportsDelivered,archiveFor,setAccessFor,accessReports:()=>reports.list().map(reportView),accessReport:id=>{const r=reports.get(id);if(!r)throw error('找不到這張報告單',404);return reportView(r);},resolvedFolder,decideReport,grantFromReport,dismissNotNeeded,dismissFormerlySelfResolved,grantAccess,reconcile,reconnect,purgeOwner,sweepRetention,stopAgentsOf,bridgeActions:()=>[...BRIDGE_ACTIONS],archivedList,restoreArchived,keepArchived,purgeArchived,archiveRetentionDays,RETENTION_MAX_DAYS,UNSENT_ATTACHMENT_HOURS,STALE_MS,STARTUP_SLOW_MS,STARTUP_LIMIT_MS,messageTranscript,importHistory,interrupt,sendNow,markViewing,markAllRead,isViewing,attachableFolders,MESSAGE_PAGE,updateProfile,reorder,pendingNotifications,getPreferences,setPreferences,decidePermission,confirmWorkspace,confirmChannel,compact,stateRoot,create,get,list,publicView,launch,stop,send,rotate,bridge,byToken,active,save,error};
 
 // Account deletion checks the agents an account actually has running.
 module.exports.lifecycleInventory=async()=>({sources:[{provider:"claude",providerLabel:"Claude Code",ok:true}],schedules:state.conversations.filter(c=>!['stopped','error'].includes(active(c).phase)).map(c=>({id:c.id,ownerUserId:c.owner,provider:"claude",status:active(c).phase,running:active(c).phase==="busy"}))});

@@ -2,10 +2,17 @@
  <f7-popup ref="newPopup" :opened="newOpen" :close-by-backdrop-click="false" :swipe-to-close="sheetSwipe" :push="sheetSwipe" @popup:closed="newOpen&&closeNew()" class="agent-create" :class="{'sheet-swipe':sheetSwipe}"><div v-if="sheetSwipe" class="sheet-grabber" aria-hidden="true"/><f7-view><f7-page>
   <!-- Laid out like Agent Profile: close at the left,
        create at the right, cards of one width, and what explains a row is its hover hint. -->
-  <f7-navbar><f7-nav-left><f7-link icon-only icon-f7="xmark" :class="{disabled:busy}" :aria-label="ct('關閉')" @click="!busy&&requestCloseNew()"/></f7-nav-left><f7-nav-title>{{ct('新增 agent')}}</f7-nav-title><f7-nav-right><f7-link icon-only icon-f7="checkmark_alt" class="agent-create-go" :class="{disabled:busy||!newProfile.title.trim()}" :aria-label="ct('建立 Agent')" :title="ct('建立 Agent')" @click="!busy&&newProfile.title.trim()&&create()"/></f7-nav-right></f7-navbar>
+  <f7-navbar><f7-nav-left><f7-link icon-only icon-f7="xmark" :class="{disabled:busy}" :aria-label="ct('關閉')" @click="!busy&&requestCloseNew()"/></f7-nav-left><f7-nav-title>{{ct('新增 agent')}}</f7-nav-title><f7-nav-right><f7-link v-if="mayCreate" icon-only icon-f7="checkmark_alt" class="agent-create-go" :class="{disabled:busy||!newProfile.title.trim()}" :aria-label="ct('建立 Agent')" :title="ct('建立 Agent')" @click="!busy&&newProfile.title.trim()&&create()"/></f7-nav-right></f7-navbar>
   <!-- Measured, so that on a computer the sheet is as tall as what it holds. -->
   <div ref="newBody" class="agent-create-body">
-  <AgentProfileFields v-if="newOpen" v-model="newProfile" :collapsed="false" :admin="personal" :limits="personal?null:user?.permissions" :show-access="true" :allow-full="personal"/>
+  <!-- The templates an admin made (pages/AgentTemplatesPage.vue), folded over the form; for
+       someone whose role lets them make agents only from these, they are the sheet. -->
+  <f7-list v-if="newOpen&&templates.length" inset :accordion-list="mayCreate" class="cc-settings-list from-template">
+   <f7-list-item v-if="mayCreate" accordion-item :title="ct('從範本建立')"><template #media><f7-icon f7="square_on_square"/></template><f7-accordion-content><f7-list><f7-list-item v-for="t in templates" :key="t.id" link class="template-pick" :title="t.title" :footer="t.description" :after="t.agent?ct('已建立'):''" @click.prevent="createFrom(t)"/></f7-list></f7-accordion-content></f7-list-item>
+   <template v-else><f7-list-item v-for="t in templates" :key="t.id" link class="template-pick" :title="t.title" :footer="t.description" :after="t.agent?ct('已建立'):''" @click.prevent="createFrom(t)"/></template>
+  </f7-list>
+  <f7-block v-if="newOpen&&!mayCreate&&!templates.length">{{ct('現在沒有可以用的範本。')}}</f7-block>
+  <AgentProfileFields v-if="newOpen&&mayCreate" v-model="newProfile" :collapsed="false" :admin="personal" :limits="personal?null:user?.permissions" :show-access="true" :allow-full="personal"/>
   <!-- An admin only: carry on an existing local Claude session (the server refuses anyone else). -->
   <f7-list v-if="personal" inset strong-ios class="resume-session" :title="ct('只有管理員能用。填入本機 Claude session 的 ID，這個 Agent 會接著那段對話繼續；那個 session 不要同時在別的地方執行。')"><f7-list-input :label="ct('接續既有 session')" :value="newProfile.resumeSessionId||''" @update:value="newProfile={...newProfile,resumeSessionId:String($event).trim()}" :placeholder="ct('Claude session ID（選填）')" autocapitalize="off" autocorrect="off" spellcheck="false"/></f7-list>
   <f7-list v-if="personal" inset strong-ios class="start-later" :title="ct('接續既有 session 時，那個 session 還開著就先不要啟動；之後在 Agent Profile 按啟動。')"><f7-list-item :title="ct('建立後先不啟動')"><template #after><label class="toggle"><input type="checkbox" :aria-label="ct('建立後先不啟動')" :checked="newProfile.start===false" @change="newProfile={...newProfile,start:$event.target.checked?false:undefined}"/><span class="toggle-icon"></span></label></template></f7-list-item></f7-list>
@@ -121,6 +128,7 @@ export default {components:{GlassDropdown,AgentProfileFields,AgentProfilePanel,M
 </script>
 <style scoped>
 .import-actions{display:flex;flex-wrap:wrap;gap:8px;padding:0 16px;margin:4px 0 12px;}
+.template-pick :deep(.item-footer){display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
 .agent-create-body{display:flow-root;padding-bottom:12px;}
 /* The new-agent sheet's cards are one width and follow one another as Agent Profile's do. */
 .agent-create :deep(.list){--f7-list-margin-vertical:10px;}

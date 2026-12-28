@@ -6,7 +6,7 @@ This is the full tour. The [README](../README.md) is the short version.
 
 ## Agents
 
-- **Create an agent.** Give it a name, what it is for, what it should remember long-term, a model and an effort level, and a working folder. An admin creates agents, for themselves or for another account; someone whose [custom role](#accounts-and-sign-in) allows it adds their own. The Claude models offered are the ones Claude Code's own `/model` menu lists for the signed-in account; a built-in list stands in when that cannot be read.
+- **Create an agent.** Give it a name, what it is for, what it should remember long-term, a model and an effort level, and a working folder. An admin creates agents, for themselves or, from a [template](#accounts-and-sign-in), for another account; someone whose [custom role](#accounts-and-sign-in) allows it adds their own. The Claude models offered are the ones Claude Code's own `/model` menu lists for the signed-in account; a built-in list stands in when that cannot be read.
 - **Agent Profile.** Every agent has a profile: what it is for, its boundaries and its current state. The agent keeps it up to date itself, and you see each change as a card in the chat. Its long-term memory sits beside it.
 - **Called by your name.** Your messages carry the display name you set in Settings, and agents call you by it in their replies, to-dos, memory and notes rather than "owner". A new display name applies from your next message, and the wording of the instructions from an agent's next start.
 - **Memory by section.** An agent can update one `##` section of its long-term memory and leave the rest as it is.
@@ -313,6 +313,16 @@ Not on Windows.
   - **See Claude usage.** The sidebar's usage meters.
 
   A role never gives full access, programs outside the sandbox, the terminal, group chats, the peer link or any admin page. A change holds from the account's next request. Running agents keep the scope they started with until they are restarted, and saving says how many that is. What an admin adds to such an agent from a scope report, or a scope an admin sets on it, is not held to the role's limit; the rest stays the member's own. A folder inside one that other agents may write, or around such a folder, cannot be added from a report: grant the outer folder, or one apart from it. A role some account still has cannot be deleted.
+- **Agent templates.** Under **Admin → Account → Agent templates** an admin keeps up to 50 templates: a name, description, memory, model, effort, scope and up to 10 reference files of at most 1 MB each. An agent is made from one, and started, in three ways:
+  - **By an admin**, for themselves with **+** on the Agents page, or for any active account in **Manage Users**, as often as they like.
+  - **For each new account**, when the template says so. Accounts that already exist get none.
+  - **By a member** whose role the template is open to (**user** or a custom role), with **+** on the Agents page: one agent for each account and template at a time. They need no other permission.
+
+  A template is a starting point. What it holds is copied when the agent is made, so changing or deleting it changes no agent already made; the page shows how many there are. Reference files are copied when the template is saved, and again into each agent's own read-only folder: save the template again after changing one.
+
+  An agent made from a template is an admin's, not the member's own, even when the member made it: only an admin changes its name, memory, model or scope, or deletes it. Its scope and model are the template's, not held to the role's limits, and it does not count towards the 20. It stays when its account gets another role or the template is no longer open to that role; a role without **Use agents** stops it like any other. A folder in a template is shared: every agent made from it reads and writes the same one.
+
+  A template with full access or a program outside the sandbox is for admins alone: it cannot be opened to a role or used for new accounts, and full access is given only to an admin's own agent, as anywhere else.
 - **Two-step sign-in** with an authenticator app, plus 10 one-time recovery codes.
 - **Passkeys** with Face ID, Touch ID, Windows Hello or the device passcode.
 - **QR sign-in.** Bind the phone app once, then scan the code on a computer's sign-in page to sign it in without a password. You confirm by picking the number the computer shows, and the phone warns you when that computer is not on its network.

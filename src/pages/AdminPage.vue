@@ -76,6 +76,7 @@
         <template #media><f7-icon f7="person_2" /></template>
       </f7-list-item>
       <f7-list-item link class="roles-row" :title="ct('角色')" @click.prevent="goRoles"><template #media><f7-icon f7="person_crop_circle_badge_checkmark"/></template></f7-list-item>
+      <f7-list-item link class="templates-row" :title="ct('Agent 範本')" @click.prevent="goTemplates"><template #media><f7-icon f7="square_on_square"/></template></f7-list-item>
       <f7-list-item link class="security-row" :title="ct('登入防禦')" @click.prevent="goSecurity"><template #media><f7-icon f7="shield_lefthalf_fill"/></template></f7-list-item>
     </f7-list>
 
@@ -329,6 +330,10 @@ function goDiagnostics() {
 
 function goRoles() {
   f7.views.get('#view-admin').router.navigate('/roles/');
+}
+
+function goTemplates() {
+  f7.views.get('#view-admin').router.navigate('/agent-templates/');
 }
 
 function goUsers() {

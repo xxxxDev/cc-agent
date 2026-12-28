@@ -108,13 +108,8 @@ function permissionsFrom(input, now = USER) {
     const had = [...now.scope.allow, ...now.scope.readOnly];
     const fixed = (f) => (had.includes(f) ? f : agentAccess.allowedFolder(runtimeTools.located(agentAccess.absolute(f))));
     next.scope = { allow: [...new Set(scope.allow.map(fixed))], readOnly: [...new Set((scope.readOnly || []).map(fixed))], domains: scope.domains, mcp: scope.mcp || [] };
-    // Whoever may write a folder may put a link in place of one inside it, so none that this
-    // role lists sits in (or is) one it may write.
-    const { allow, readOnly } = next.scope, listed = [...allow, ...readOnly];
-    for (const [i, inner] of listed.entries()) {
-      const outer = allow.find((f, j) => j !== i && runtimeTools.inside(inner, f));
-      if (outer) throw refusal(400, `One folder of the role is inside another it may write: ${inner} in ${outer}`, 'ROLE_FOLDERS_NESTED');
-    }
+    const [inner, outer] = agentAccess.nested(next.scope) || [];
+    if (inner) throw refusal(400, `One folder of the role is inside another it may write: ${inner} in ${outer}`, 'ROLE_FOLDERS_NESTED');
   }
   if (input.models !== undefined && input.models !== null) {
     if (!texts(input.models) || !input.models.length) throw bad('Choose at least one model');

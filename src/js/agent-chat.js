@@ -9,7 +9,7 @@ import {agentActivity} from './agentActivity.js';
 import {measureComposer} from './conversationComposer.js';
 import {useAttachmentDrafts} from './attachmentDrafts.js';
 import {shouldSendOnEnter} from './chatKeyboard.js';
-import {ct,generation,listJoin,labelled} from './agent-i18n.js';
+import {ct,generation,listJoin,labelled,reasonText} from './agent-i18n.js';
 import {timeLocale} from './i18n.js';
 import * as agentOperation from './agentOperation.js';
 import {afterProfileSave,askDiscard,guardOperation as guardProfile,staleProfile,resolveStale,busyNotice} from './profileSave.js';
@@ -165,6 +165,8 @@ const TERMINAL_KEY=PRODUCT.storageKeys.terminalOpen;
 const terminalsOpen=()=>{try{const v=JSON.parse(localStorage.getItem(TERMINAL_KEY)||'[]');return Array.isArray(v)?v.filter(x=>typeof x==='string'):[];}catch{return [];}};
 const terminalRemembered=id=>!!id&&terminalsOpen().includes(id);
 function toggleTerminal(){terminalOpen.value=!terminalOpen.value;const id=selected.value;if(wideScreen.value&&id)try{const rest=terminalsOpen().filter(x=>x!==id);localStorage.setItem(TERMINAL_KEY,JSON.stringify(terminalOpen.value?[...rest,id].slice(-200):rest));}catch{}}
+// The templates this account may make an agent from (server/agentStore.js openTemplates).
+const templates=ref([]);
 const conversations=ref([]),selected=ref(null),detail=ref(null),search=ref(''),draft=ref(''),scroll=ref(null);
 // Unread counts in the list and the menu: the server's,
 // except the agent open on screen, which is being read.
@@ -608,6 +610,7 @@ function readSince(rows,asked){return rows.map(c=>c.unread&&readAt.get(c.id)>=as
 async function refresh(){if(!user.value)return;const owner=user.value.id;const asked=Date.now();const [list,groups]=await Promise.all([api('/conversations'),agentsOn()?api('/agent-list').catch(()=>null):null]);if(user.value?.id!==owner)return;
  // The role changed meanwhile: the account is asked for again, and the page follows it.
  if(JSON.stringify(list.permissions??null)!==JSON.stringify(user.value.permissions??null))void verifyAuth();
+ if(JSON.stringify(templates.value)!==JSON.stringify(list.templates||[]))templates.value=list.templates||[];
  list.conversations=readSince(list.conversations||[],asked);if(!orderBusy.value){if(groups)agentPreferences.absorbList(groups);const nextRows=reuseRows(conversations.value,editMode.value?keepRows(conversations.value,list.conversations):list.conversations);if(nextRows!==conversations.value)conversations.value=nextRows;listLoaded.value=true;}if(selected.value){const id=selected.value;const detached=!!detail.value?.hasNewer;const d=await api('/conversations/'+id+'?limit='+(detached?MESSAGE_PAGE:windowSize())+(conversationOnScreen()?'&viewing=1':''));if(user.value?.id===owner&&selected.value===id){
  // A window opened by a jump stays as it is: the newest page does not join onto it.
  // Read again after the answer: a jump that landed while this poll was on its way (a
@@ -1018,6 +1021,17 @@ async function create(){
  catch(e){if(run===wakeRun){wakeError.value=ct(e.message);f7.dialog.alert(ct(e.message),ct('新增 agent'));}}
  finally{if(run===wakeRun){busy.value=false;waking.value=false;}}
 }
+// One tap makes and starts it, and only an admin deletes it afterwards for a member, so it asks.
+function createFrom(template){
+ if(busy.value)return;
+ if(template.agent){newOpen.value=false;return select(template.agent);}
+ f7.dialog.confirm(ct(mayCreate.value?'會照範本的設定建立並啟動。':'會照範本的設定建立並啟動。建立後由管理員調整和刪除。'),template.title,async()=>{
+  waking.value=true;busy.value=true;const run=++wakeRun;
+  try{const c=await api('/agent-templates/'+template.id+'/agents',{method:'POST',body:'{}'});if(run!==wakeRun)return;newOpen.value=false;await select(c.id);}
+  catch(e){if(run===wakeRun)f7.dialog.alert(reasonText(e.message),ct('從範本建立'));}
+  finally{if(run===wakeRun){busy.value=false;waking.value=false;}}
+ });
+}
 function closeNew(){wakeRun++;waking.value=false;newOpen.value=false;}
 
 // A draft naming one of Claude Code's own commands runs in the agent's terminal
@@ -1270,7 +1284,7 @@ async function tick(){
  try{await attempt(refresh);}finally{fetching=false;}
  if(liveChanged)tick();
 }
-watch(user,async(next,prev)=>{if(next?.id===prev?.id)return;signedIn=false;opening++;cancelHistoryPaging();closeNew();busy.value=false;operations.value={};operationErrors.value={};drafts.clear();conversations.value=[];listLoaded.value=false;agentPreferences.listGroups.value=[];agentPreferences.listPins.value=[];selected.value=null;detail.value=null;draft.value='';terminalOpen.value=false;// No one yet is also the moment before the sign-in check answers: the cover stays
+watch(user,async(next,prev)=>{if(next?.id===prev?.id)return;signedIn=false;opening++;cancelHistoryPaging();closeNew();busy.value=false;operations.value={};operationErrors.value={};drafts.clear();conversations.value=[];templates.value=[];listLoaded.value=false;agentPreferences.listGroups.value=[];agentPreferences.listPins.value=[];selected.value=null;detail.value=null;draft.value='';terminalOpen.value=false;// No one yet is also the moment before the sign-in check answers: the cover stays
 // (it shows only to someone signed in), for the look that follows it.
 if(!next)return;
 // The start page is left eight seconds after signing in however the first load is
@@ -1293,6 +1307,6 @@ onMounted(()=>{
  poll=setInterval(tick,1200);});
 onUnmounted(()=>{boxWatch?.disconnect();document.removeEventListener('keydown',onEscape);document.removeEventListener('keydown',onFind);window.removeEventListener('popstate',restoreUrl);notifications.stop();document.removeEventListener('visibilitychange',onAppVisible);window.removeEventListener('focus',onAppFocus);unwatchWidth?.();disposed=true;cancelHistoryPaging();operations.value={};clearInterval(poll);live?.close();live=null;wakeRun++;});
 
-return {manages,mayCreate,toggleTerminal,filesOpen,filesPanelVisible,filesPopupOpen,toggleFiles,showFile,markFileRemoved,resetTerminalWidth,isPinned,chosenPinned,togglePins,togglePin,pinBusy,editRowTap,handToAgent,replyDraft,startReply,cancelReply,unreadOf,unreadLabel,unreadTotal,markAllRead,markingAllRead,mixedList:computed(mixed),chosenByPresence,chooseByPresence,atStart,directOpening,toGroups,openingId,toList,cancelOpening,toggleGroupCollapse,openGroup,mention,pickMention,checklistOpen,checklistPanelVisible,checklistPopupOpen,toggleChecklist,usageOpen,usagePanelVisible,usagePopupOpen,toggleUsage,usageRefreshing,refreshUsage,openAutoCompactChoice,typingBubble,searchPanelVisible,searchPopupOpen,toggleSearch,enterConversation,searchOpen,searchText,foundMessage,searchMessages,showMessage,noteInBubble,pauseAgent,startAgent,allChosen,toggleAllChosen,slash,composerKeydown,chosenList,isChosen,toggleChosen,groupChosen,toggleGroupChosen,terminalSide,chatHidden,terminalWidthCss,startTerminalResize,moveGroups,listRows,sections,listGroups,listSources,listSource,chooseSource,addGroup,editingGroup,startGroupRename,cancelGroupRename,finishGroupRename,deleteGroup,uploadAvatar,resetAvatar,autoSort:agentPreferences.autoSort,backgroundProgress,agentAvatar,presence,embedded,recoverOrphanedConversation,activity,progressInBubble,progressInBar,showViewSwitch,showTerminalSwitch,showSubnavbar,olderBusy,pagingBack,atBottom,loadOlder,onMessagesScroll,onHistoryWheel,onHistoryTouchStart,onHistoryTouchMove,onHistoryTouchEnd,onHistoryTouchCancel,toLatest,
+return {templates,createFrom,manages,mayCreate,toggleTerminal,filesOpen,filesPanelVisible,filesPopupOpen,toggleFiles,showFile,markFileRemoved,resetTerminalWidth,isPinned,chosenPinned,togglePins,togglePin,pinBusy,editRowTap,handToAgent,replyDraft,startReply,cancelReply,unreadOf,unreadLabel,unreadTotal,markAllRead,markingAllRead,mixedList:computed(mixed),chosenByPresence,chooseByPresence,atStart,directOpening,toGroups,openingId,toList,cancelOpening,toggleGroupCollapse,openGroup,mention,pickMention,checklistOpen,checklistPanelVisible,checklistPopupOpen,toggleChecklist,usageOpen,usagePanelVisible,usagePopupOpen,toggleUsage,usageRefreshing,refreshUsage,openAutoCompactChoice,typingBubble,searchPanelVisible,searchPopupOpen,toggleSearch,enterConversation,searchOpen,searchText,foundMessage,searchMessages,showMessage,noteInBubble,pauseAgent,startAgent,allChosen,toggleAllChosen,slash,composerKeydown,chosenList,isChosen,toggleChosen,groupChosen,toggleGroupChosen,terminalSide,chatHidden,terminalWidthCss,startTerminalResize,moveGroups,listRows,sections,listGroups,listSources,listSource,chooseSource,addGroup,editingGroup,startGroupRename,cancelGroupRename,finishGroupRename,deleteGroup,uploadAvatar,resetAvatar,autoSort:agentPreferences.autoSort,backgroundProgress,agentAvatar,presence,embedded,recoverOrphanedConversation,activity,progressInBubble,progressInBar,showViewSwitch,showTerminalSwitch,showSubnavbar,olderBusy,pagingBack,atBottom,loadOlder,onMessagesScroll,onHistoryWheel,onHistoryTouchStart,onHistoryTouchMove,onHistoryTouchEnd,onHistoryTouchCancel,toLatest,
  inspectorOpen,inspectorVisible,showInspectorButton,profilePanelOpen,profilePanelVisible,openProfile,wideScreen,inspectId,inspectData,inspectBusy,inspectError,inspect,toggleInspector,clearInspection,agentLocked,agentOperationTitle,agentOperationSteps,agentOperationPercent,agentOperationError,newProfile,profileDraft,profileSaving,saveProfile,profileDirty,closeProfile,guardOperation,syncProfileVersion,profileConflicts,files,fileInput,pickFiles,dropFiles,pasteFiles,removeFile,chooseFiles,previewDraft,sendStatus,ct,generation,user,busy,error,theme,menuConversation,menuPoint,preferenceThreshold,editMode,orderBusy,toggleEdit,bulkBusy,pauseEveryAgent,startEveryAgent,restartEveryAgent,reorderChats,onChatsIn,terminalOpen,conversations,selected,detail,search,draft,scroll,newOpen,infoOpen,newTitle,memoryDraft,filtered,statusLabel,awaitingReply,canSend,conversationMenu,renameConversation,deleteConversation,savePreferences,wakingId,waking,wakeError,closeNew,openNewChat,create,select,bottom,send,enterSend,action,interrupting,canInterrupt,interruptTurn,pause,restart,handoff,importHistory,saveMemory,time,renderMarkdown,renderTypedMarkdown};
 }

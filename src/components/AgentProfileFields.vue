@@ -82,7 +82,7 @@
      <f7-list-item v-if="!mcpChoices.length" :title="ct('這台電腦沒有可選的 MCP')"/>
     </f7-list>
     <!-- Programs it may run outside the sandbox, such as a tool that opens a browser: one exact command per line, or a prefix
-         ending in :*. Set on one agent at a time, never in a template. -->
+         ending in :*. In a template only one an admin alone makes agents from. -->
     <template v-if="admin&&programs&&!cap">
      <f7-list inset strong-ios class="agent-unsandboxed">
       <f7-list-input :label="ct('沙盒外執行的程式')" type="textarea" :value="raw.unsandboxed" @update:value="setLines('unsandboxed',$event)" :placeholder="ct('每行：程式完整路徑、空格、它的專案資料夾；要接參數再加 +args，例如 /Users/me/mytool/src/login.js /Users/me/mytool')" :resizable="true" rows="2" autocapitalize="off" autocorrect="off" spellcheck="false"/>

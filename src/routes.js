@@ -21,6 +21,7 @@ import AccessReportsPage from './pages/AccessReportsPage.vue';
 import AccessReportDetailPage from './pages/AccessReportDetailPage.vue';
 import DiagnosticReportsPage from './pages/DiagnosticReportsPage.vue';
 import NavButtonsPage from './pages/NavButtonsPage.vue';
+import AgentTemplatesPage from './pages/AgentTemplatesPage.vue';
 import DiagnosticReportDetailPage from './pages/DiagnosticReportDetailPage.vue';
 import SecurityPage from './pages/SecurityPage.vue';
 import PeerLinkPage from './pages/PeerLinkPage.vue';
@@ -62,6 +63,8 @@ export default [
   // Custom roles, and one's permissions.
   { path: '/roles/', component: RolesPage },
   { path: '/role/', component: RoleEditPage },
+  // What agents are made from.
+  { path: '/agent-templates/', component: AgentTemplatesPage },
 
   // Scope reports, an admin's review queue (SECURITY.md).
   { path: '/access-reports/', component: AccessReportsPage },

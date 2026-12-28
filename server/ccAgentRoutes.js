@@ -33,7 +33,7 @@ exports.installAgentRoutes=app=>{app.use('/api/groups',verifyToken);app.use('/ap
 // An account whose role has no agents (services/roles.js) gets an empty list and is refused
 // everything else here, whatever its sign-in began with. All that is not an admin's alone is
 // named: conversations with their messages and files, the list's order, schedules, diagnostics.
-app.use(['/api/conversations','/api/agent-list','/api/schedules',DIAGNOSTIC_REPORTS_PATH],verifyToken,(req,res,next)=>{try{
+app.use(['/api/conversations','/api/agent-list','/api/schedules','/api/agent-templates',DIAGNOSTIC_REPORTS_PATH],verifyToken,(req,res,next)=>{try{
  req.may=roles.forAccount(req.userId);
  if(req.may?.agents!==false)return next();
  if(req.baseUrl==='/api/conversations'&&req.path==='/'&&req.method==='GET')return res.json({conversations:[],permissions:req.may});
@@ -190,7 +190,8 @@ app.post('/api/diagnostic-reports/:id/status',...reviewer,async(req,res,next)=>{
 app.delete('/api/diagnostic-reports/:id',...reviewer,(req,res,next)=>{try{const r=diag.remove(req.params.id);auditDiag({action:'delete',id:r.id,by:req.userId,from:r.from,agent:r.conversationId});res.json({ok:true});}catch(e){next(e);}});
 }
 // permissions: what the account may do now, so an open page follows a changed role; null for an admin.
-app.get('/api/conversations',(req,res)=>res.json({conversations:agents.list(req.userId),permissions:req.may}));
+// templates: what they may make an agent from.
+app.get('/api/conversations',(req,res,next)=>{try{res.json({conversations:agents.list(req.userId),permissions:req.may,templates:agents.openTemplates(req.userId)});}catch(e){next(e);}});
 // Deleted agents, which only an admin can delete:
 // the list with when each is purged, restoring one to the Agents list, and
 // keeping one past the retention setting.
@@ -226,6 +227,19 @@ const account=(needActive)=>(req,res,next)=>{
  });
 };
 app.get('/api/agent-admin/users/:uid/agents',...adminOnlyChain,account(false),(req,res)=>res.json({conversations:agents.list(req.params.uid)}));
+// Templates (agentStore.js saveTemplate, provision): an admin's to keep; an agent made from one
+// for an account by an admin, or for oneself where the template is open to one's role.
+const templateAudit=(req,action,x)=>require('./services/audit').audit({source:'agent-template',action,by:req.userId,byName:req.username,...x});
+app.get('/api/agent-templates',adminOnly,(req,res)=>res.json({templates:agents.templateList()}));
+app.put('/api/agent-templates/:id',adminOnly,(req,res,next)=>{try{const t=agents.saveTemplate(req.params.id,req.body);templateAudit(req,'save',{template:t.id,name:t.title,access:t.access,autoProvision:t.autoProvision,roles:t.roles,files:t.files});res.json({template:t});}catch(e){next(e);}});
+app.delete('/api/agent-templates/:id',adminOnly,(req,res,next)=>{try{const t=agents.deleteTemplate(req.params.id);templateAudit(req,'delete',{template:t.id,name:t.title});res.json({templates:agents.templateList()});}catch(e){next(e);}});
+const make=(own,ownerOf)=>(req,res,next)=>{try{
+ const owner=ownerOf(req),c=agents.provision(owner,own?req.params.id:req.body?.templateId,{own:own&&req.role!=='admin'});
+ templateAudit(req,'make',{template:c.templateId,owner,agent:c.id});
+ res.status(201).json(agents.publicView(c,own));
+}catch(e){next(e);}};
+app.post('/api/agent-templates/:id/agents',make(true,req=>req.userId));
+app.post('/api/agent-admin/users/:uid/agents',...adminOnlyChain,account(true),make(false,req=>req.params.uid));
 app.post('/api/agent-admin/users/:uid/agents/:cid/archive',...adminOnlyChain,account(false),(req,res,next)=>{try{agents.archiveFor(req.params.uid,req.params.cid);res.json({conversations:agents.list(req.params.uid)});}catch(e){next(e);}});
 // Setting any agent's scope outright: how a grant is narrowed or taken back.
 app.put('/api/agent-admin/users/:uid/agents/:cid/access',...adminOnlyChain,account(false),(req,res,next)=>{try{agents.setAccessFor(req.params.uid,req.params.cid,req.body?.access,req.role);res.json({conversations:agents.list(req.params.uid)});}catch(e){next(e);}});

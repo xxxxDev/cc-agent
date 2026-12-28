@@ -10,8 +10,9 @@ const agents = () => require('./agentStore');
 const hostsOff = (userId, opts) => { try { require('./hostTerminal').shared().accountOff(userId, opts); } catch (e) { console.error('terminal tab cleanup:', e.message); } };
 
 module.exports = {
-  // An account made: its own project folder, when those are on (server/accountFolders.js).
-  onCreated(userId, username) { require('./accountFolders').ensure(username, userId); },
+  // An account made: its own project folder, when those are on (server/accountFolders.js), and
+  // an agent from each template made for every new account.
+  onCreated(userId, username) { try { require('./accountFolders').ensure(username, userId); } finally { agents().provisionNewAccount(userId); } },
   // An admin made a member, or a member given another role: a member keeps no full-access
   // agent, and one whose role has no agents none running. Stopped before the rest is started
   // again under the new rules.

@@ -37,6 +37,7 @@ export const TAB_PAGES = {
     {route: '/user/', path: '/admin/users/:id', id: ID, parent: '/users/', admin: true},
     {route: '/roles/', path: '/admin/roles', parent: '/admin/', admin: true},
     {route: '/role/', path: '/admin/roles/:id', id: ID, parent: '/roles/', admin: true},
+    {route: '/agent-templates/', path: '/admin/agent-templates', parent: '/admin/', admin: true},
     {route: '/access-reports/', path: '/admin/access-reports', parent: '/admin/', admin: true},
     {route: '/access-report/', path: '/admin/access-reports/:id', id: UUID, parent: '/access-reports/', admin: true},
     {route: '/diagnostic-reports/', path: '/admin/diagnostic-reports', parent: '/admin/', admin: true},

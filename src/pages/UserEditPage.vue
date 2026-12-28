@@ -45,6 +45,7 @@
             <template #content-end><f7-link icon-only icon-f7="trash" color="red" class="user-agent-remove" :aria-label="ct('刪除 Agent') + ' ' + c.title" @click.stop="archiveAgent(c)" /></template>
           </f7-list-item>
           <f7-list-item v-if="!agents.length" :title="ct('還沒有 Agent')" />
+          <f7-list-item v-if="templates.length && lifecycleStatus === 'active'" link no-chevron class="user-agent-from-template" :title="ct('從範本建立')" @click.prevent="templatesPoint = { clientX: $event.clientX, clientY: $event.clientY }"><template #media><f7-icon f7="plus" /></template></f7-list-item>
         </f7-list>
         <!-- An agent's scope, set outright: how a grant from a report is narrowed or
              taken back. At the app root, like the other overlays. -->
@@ -89,6 +90,7 @@
         @close="roleDropdownOpen = false"
         @select="changeRole"
       />
+      <GlassDropdown :open="Boolean(templatesPoint)" :point="templatesPoint" :items="templates.map((x) => ({ value: x.id, label: x.title }))" @close="templatesPoint = null" @select="makeFrom" />
     </template>
 
     <f7-block v-else class="muted" style="margin-top: 60px; text-align: center;">
@@ -102,7 +104,7 @@
 import { computed, onMounted, ref } from 'vue';
 import { f7 } from 'framework7-vue';
 import { t } from '../js/i18n.js';
-import { ct } from '../js/agent-i18n.js';
+import { ct, reasonText } from '../js/agent-i18n.js';
 import { PRODUCT } from '../js/productConfig.js';
 import { api, currentUser } from '../js/auth.js';
 import { users, loadUsers, findUser } from '../js/users-store.js';
@@ -136,6 +138,20 @@ async function loadAgents() {
 }
 // Opened straight from a scope report, the users list may not be loaded yet.
 onMounted(() => { if (!user.value) loadUsers().catch(() => {}); loadAgents(); });
+// An agent for this account from a template (AgentTemplatesPage.vue), started at once.
+const templates = ref([]);
+const templatesPoint = ref(null);
+onMounted(async () => { try { templates.value = (await api('/agent-templates')).templates || []; } catch { /* the row is left out */ } });
+function makeFrom(templateId) {
+  const x = templates.value.find((one) => one.id === templateId);
+  f7.dialog.confirm(ct('會照範本的設定建立並啟動。'), x.title, async () => {
+    try {
+      await api(`/agent-admin/users/${userId}/agents`, { method: 'POST', body: JSON.stringify({ templateId }) });
+      toast(ct('已建立 Agent'));
+    } catch (err) { f7.dialog.alert(reasonText(err.message)); }
+    await loadAgents();
+  });
+}
 const accessEditing = ref(null);
 const accessSaving = ref(false);
 // The scope as it stood when the sheet opened: a change asks before it closes unsaved.

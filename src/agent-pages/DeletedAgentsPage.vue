@@ -83,7 +83,7 @@ function restore(a){
    const list=await api('/conversations').catch(()=>null);
    if(list&&workspace?.conversations)workspace.conversations.value=list.conversations;
    await load();
-  }catch(e){f7.dialog.alert(e.message);}
+  }catch(e){f7.dialog.alert(ct(e.message));}
   finally{busy.value='';}
  });
 }

@@ -1222,6 +1222,54 @@ const english = {
 "外部對話":"Outside chat",
 "已刪除的檔案：":"Deleted file: ",
 "這個對話還沒有檔案。你或 agent 傳的檔案都會列在這裡。":"No files in this conversation yet. Files you or the agent send are listed here.",
+// Agent templates.
+"Agent 範本":"Agent templates",
+"新增範本":"Add template",
+"編輯範本":"Edit template",
+"保存範本":"Save template",
+"範本已保存":"Template saved",
+"刪除範本":"Delete template",
+"刪除這個範本？":"Delete this template?",
+"還沒有範本":"No templates yet",
+"範本是建立 Agent 的起點：建立時把內容抄過去。之後修改或刪除範本，已經建立的 Agent 都不會變，要改就到那個 Agent 調整。":"A template is where an agent starts: what it holds is copied when the agent is made. Changing or deleting the template later changes no agent already made; adjust those one by one.",
+"。這裡的修改不會影響它們。":". Changes here do not reach them.",
+"參考檔案":"Reference files",
+"每行一個完整路徑，例如 ~/Documents/guide.md":"One full path per line, such as ~/Documents/guide.md",
+"最多 10 個，每個不超過 1 MB。保存時複製一份，建立的 Agent 只能讀；來源檔案之後改了，要再保存一次範本。":"Up to 10, each at most 1 MB. They are copied when you save, and an agent made from the template can only read them. If a source changes later, save the template again.",
+"誰可以用這個範本建立 Agent":"Who may make agents from it",
+"只有管理員：這個範本有完整權限或沙盒外程式，不能自動建立，也不能開放給角色。":"Admins only: this template has full access or a program outside the sandbox, so it cannot be used for new accounts by itself or opened to a role.",
+"只有管理員":"Admins only",
+"新帳號自動建立":"For each new account",
+"之後每新增一個帳號，就依這個範本建立一個。":"Every account added from now on gets an agent from this template.",
+"管理員都可以。勾選的角色，每個帳號可以自己建立一個，不需要「自己新增 Agent」，也不算在那 20 個裡；範圍和模型照範本，不受角色的上限限制。建立後由管理員調整和刪除；取消勾選或帳號換了角色，已經建立的會留著。範本裡的資料夾是共用的，每個人的 Agent 讀寫的都是同一個。":"Admins always may. Each account with a ticked role may make one itself, without \"Add their own agents\" and outside its limit of 20; scope and model are the template's, not held to the role's limits. Afterwards an admin changes and deletes it. Unticking a role, or moving the account to another, leaves what was made. A folder in the template is shared: everyone's agent reads and writes the same one.",
+"已經依它建立的 Agent 不受影響，仍然照原本的設定執行。":"Agents already made from it are not affected and keep running with their own settings.",
+"從範本建立":"From a template",
+"已建立":"Made",
+"已建立 Agent":"Agent made",
+"現在沒有可以用的範本。":"There is no template to use now.",
+"會照範本的設定建立並啟動。":"An agent is made with the template's settings and started.",
+"會照範本的設定建立並啟動。建立後由管理員調整和刪除。":"An agent is made with the template's settings and started. Afterwards an admin changes or deletes it.",
+"還沒有 Agent。點右上角的 +，從管理員準備的範本建立。":"No agents yet. Tap + at the top right to make one from an admin's template.",
+"這個範本剛剛被改過，請關閉後重新打開再改。":"This template has just been changed; close it and open it again before changing it.",
+"範本的一個資料夾在它可以寫入的另一個裡面，請改成彼此不重疊的資料夾：":"One of the template's folders is inside another it may write; list folders that do not overlap:",
+"這個範本的資料夾有變動，請聯絡 CC Agent 管理員。":"A folder of this template has changed; please contact your CC Agent admin.",
+"範本的資料夾已經不在保存時的位置，可能被換成連結。請檢查後重新保存範本：":"A folder of the template is no longer where it was when the template was saved; a link may be in its place. Check it, then save the template again:",
+"這個帳號已經有一個由同一個範本建立的 Agent，請先刪除那一個再還原。":"This account already has an agent made from the same template; delete that one before restoring this.",
+"只能是讀得到的一般檔案，而且不能有第二個檔名（硬連結）：":"Only a plain file that can be read, and without a second name (a hard link):",
+"這個範本已經不在了。":"This template is gone.",
+"這個範本沒有開放給你的角色。":"This template is not open to your role.",
+"你已經有一個由這個範本建立的 Agent。":"You already have an agent made from this template.",
+"範本最多 50 個，請先刪除不用的":"There can be at most 50 templates; delete ones you no longer need first",
+"有完整權限或沙盒外程式的範本，只能由管理員自己建立 Agent，不能自動建立，也不能開放給角色。":"Only an admin can make agents from a template with full access or a program outside the sandbox: it cannot be used for new accounts by itself or opened to a role.",
+"請寫完整路徑：":"Give a full path:",
+"找不到這個檔案：":"This file was not found:",
+"不能是 CC Agent 自己的程式、資料或憑證資料夾裡的檔案：":"Not a file of CC Agent's own program, data or a credentials folder:",
+"這個檔案在某個 Agent 可以寫入的資料夾裡，Agent 改得到它：":"This file is in a folder an agent may write, so that agent could change it:",
+"檔案不能是空的，也不能超過 1 MB：":"A file cannot be empty or over 1 MB:",
+"檔名只能用英文、數字和 . _ -：":"A file name may use only English letters, digits and . _ -:",
+"參考檔案最多 10 個":"At most 10 reference files",
+"參考檔案不能有同名的":"Two reference files cannot have the same name",
+"範本的參考檔案沒有放進這個 Agent，請管理員重新保存範本後再建立一次。":"The template's reference files were not placed for this agent; ask an admin to save the template again and make it once more.",
 // Roles.
 "新增角色":"Add role",
 "角色名稱":"Role name",
@@ -1278,6 +1326,8 @@ const english = {
 // settings texts need no product name of their own.
 // Nothing (null, undefined) is nothing, not the words "null" or "undefined".
 export function ct(text) { if (text == null) return ''; return String(lang.value === 'zh-TW' ? text : (english[text] ?? text)).replaceAll('{product}', PRODUCT.name); }
+// A reason with what it is about, such as a folder, on the lines after it.
+export function reasonText(message) { const [why, ...rest] = String(message).split('\n'); return [ct(why), ...rest].join('\n'); }
 // Names in running text: 「、」 in Chinese, a comma in English (ct('、') reads " and ", which suits
 // two or three field names but not a list of agents).
 export function listJoin(items) { return items.join(lang.value === 'zh-TW' ? '、' : ', '); }
@@ -1326,6 +1376,8 @@ export function searchTotal(total, shown) {return lang.value==='zh-TW'?`共 ${to
 export function generation(n) {return lang.value==='zh-TW'?`第 ${n} 代`:`Generation ${n}`;}
 // How many accounts have a role; nothing for none.
 export function accountsLabel(n) {return !n?'':lang.value==='zh-TW'?`${n} 個帳號`:`${n} ${n===1?'account':'accounts'}`;}
+// How many agents were made from a template; nothing for none.
+export function madeLabel(n) {return !n?'':lang.value==='zh-TW'?`已建立 ${n} 個 Agent`:`${n} ${n===1?'agent':'agents'} made`;}
 // A role's narrower or wider scope limit, and the running agents that still have the old one.
 export function waitingAgents(n) {return lang.value==='zh-TW'?`${n} 個執行中的 Agent 還在用舊的範圍，重新啟動後才會換成新的。`:n===1?'1 running agent keeps its old scope until it is restarted.':`${n} running agents keep their old scope until they are restarted.`;}
 export function compactCount(n) {return lang.value==='zh-TW'?`${n} 次`:`${n} ${Number(n)===1?'compaction':'compactions'}`;}
