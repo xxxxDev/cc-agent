@@ -44,7 +44,9 @@ const ancestors=dir=>{const out=[];for(let d=path.dirname(dir);;d=path.dirname(d
 const claudeMdExcludes=[...new Set([config.cwd,fs.realpathSync(config.cwd)].flatMap(ancestors))].flatMap(d=>['CLAUDE.md','CLAUDE.local.md','.claude/CLAUDE.md','.claude/rules/**'].map(f=>(d===path.sep?'':glob(d))+'/'+f));
 const own=JSON.parse(fs.readFileSync(path.join(agentConfig,'settings.json'),'utf8'));
 // Merged, not replaced, so anything agent-config adds to these keys survives.
-const hooks={...own.hooks};for(const event of ['PreCompact','PostCompact','Stop','StopFailure'])hooks[event]=[...(hooks[event]||[]),{hooks:[{type:'command',command:hookCommand}]}];
+// SessionStart and SessionEnd say which conversation the terminal is in (hook.mjs).
+const ownHooks=Object.fromEntries(['PreCompact','PostCompact','Stop','StopFailure','SessionStart','SessionEnd'].map(event=>[event,{...(event==='SessionEnd'?{matcher:'resume|clear'}:{}),hooks:[{type:'command',command:hookCommand,...(event==='SessionStart'?{timeout:10}:{})}]}]));
+const hooks={...own.hooks};for(const [event,entry] of Object.entries(ownHooks))hooks[event]=[...(hooks[event]||[]),entry];
 // Every agent runs inside a scope: its workspace plus access.allow,
 // minus access.exclude, set per agent by an admin; the default is the workspace
 // alone. The OS sandbox holds Bash to that, Claude's restricted mode holds the file
@@ -342,7 +344,7 @@ const hooksPlugin=path.join(controlDir,'plugin');
 if(ownerConfig){
  for(const d of ['.claude-plugin','hooks'])fs.mkdirSync(path.join(hooksPlugin,d),{recursive:true,mode:0o700});
  writeFresh(path.join(hooksPlugin,'.claude-plugin','plugin.json'),JSON.stringify({name:'cc-agent-channel',version:'1.0.0',description:'CC Agent web channel hooks'}));
- writeFresh(path.join(hooksPlugin,'hooks','hooks.json'),JSON.stringify({hooks:Object.fromEntries(['PreCompact','PostCompact','Stop','StopFailure'].map(event=>[event,[{hooks:[{type:'command',command:hookCommand}]}]]))}));
+ writeFresh(path.join(hooksPlugin,'hooks','hooks.json'),JSON.stringify({hooks:Object.fromEntries(Object.entries(ownHooks).map(([event,entry])=>[event,[entry]]))}));
 }
 // An installed Discord plugin starts with any session on the machine's settings and
 // would otherwise use its bot token in ~/.claude/channels/discord/.env even without

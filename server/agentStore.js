@@ -332,7 +332,7 @@ function noteAdminControl(c,action,name){
 // member was told there that the work would go on by itself. A look for one counts too; work its
 // member had stopped was not to go on.
 function sendByAdmin(c,text,key,sentBy){
- const g=active(c),planned=()=>!!g.limitResume||limitLooks.has(g);
+ const g=active(c),planned=()=>!!g.limitResume||!!g.limitWait&&!g.limitWait.final||!!sentWake(c,g);
  // One started by a version before admins could write would hand it over without saying whose it is.
  if(g.phase!=='stopped'&&!g.adminKnown)throw error('這個 Agent 是更新前啟動的，分不出管理員和擁有者的訊息。請先重新啟動它（暫停再啟動），再傳一次。',409);
  dropStoppedWake(c,g);
@@ -876,6 +876,9 @@ function launch(c) {
   // server's global environment, which is this client's if it is the one that
   // starts the server. Hand it the agent allowlist, not the service's secrets.
   // Before it: one that answers too late may still have started the session.
+  // It opens this run's own conversation: where an earlier Claude had gone ends what waited for this
+  // one, and says nothing from here on (terminalAt).
+  dropLeftWake(c,g);contextUsage.forgetSaid(controlDir(c,g));
   g.launchId=launchId;
   execFileSync('tmux',['-L',tmuxSocket,'new-session','-d','-s',g.tmux,'-c',dir,quote(process.execPath)+' '+quote(path.join(ROOT,'channel/runner.mjs'))+' '+quote(configPath)],{timeout:5000,env:agentEnv()});
   delete c.pausedByOwner;
@@ -965,10 +968,12 @@ function interrupt(c) {
  // Nor does a Stop drop the wake waiting on a usage limit, or the look for one: what was typed
  // at the terminal did not come through send(), and the owner has now stopped it.
  dropLimitWake(g);
+ // A turn that had already failed may have its notice still on the way (stoppedSince).
+ g.stoppedAt={at:Date.now(),mark:transcript.transcriptMark(stateRoot,c)};
  for(const m of c.messages)if(m.role==='user'&&['queued','delivered'].includes(m.delivery))m.delivery='interrupted';
  delete g.turnOpen;
  if(g.ready)g.phase='ready';
- g.lastError='已中斷這一輪。可以直接送出下一則訊息。';
+ g.lastError=FAILURE_TEXT.stopped[textLang(ownerLanguage(c.owner))];
  save(c);
 }
 // ── Peer link (docs/PEER-LINK.md) ──
@@ -1361,20 +1366,23 @@ function killTmux(g){
  try{execFileSync('tmux',['-L',tmuxSocket,'kill-session','-t',g.tmux],{timeout:5000,stdio:'ignore'});delete g.tmuxKillPending;}
  catch(e){if(e&&e.status===1)delete g.tmuxKillPending;else g.tmuxKillPending=true;}
 }
-function stop(c) {
+function stop(c,{restart=false}={}) {
  if(c.mode==='command')commandAgent.stop(c.id);
  const g=active(c);if(c.mode==='claude'&&g.phase!=='stopped')monitor.event('stop',c,g,{caller:(new Error().stack.split('\n')[2]||'').trim().replace(/^at /,'').split(' ')[0].slice(0,60)});
  // An earlier run's session that did not end is asked again too. A command agent has a session
  // only where a version before command agents started one for it (launchedAt).
  let left=false;if(c.mode==='claude')for(const r of c.runs)if(r!==g&&r.tmuxKillPending){killTmux(r);left=true;}
  if(c.mode==='command')for(const r of c.runs)if(r.launchedAt||r.tmuxKillPending){killTmux(r);if(!r.tmuxKillPending)delete r.launchedAt;left=true;}
+ // What endUnheld kept for the next start (a wake, a wrap-up) goes, as these do below, unless this is a
+ // part of that restart. Of one already stopped too: the service can go away right after that stop.
+ if(!restart&&g.gate?.keep){delete g.gate.keep;left=true;}
  // Already stopped: nothing is read or woken, and nothing is written unless something still
  // waited on it (a message, a wake, a wrap-up). A tmux session whose kill did not finish before
  // (tmuxKillPending) is asked to end again.
  if(g.phase==='stopped'&&!g.dormant&&!g.wokenBySend){
   let changed=left;
   if(c.mode==='claude'&&g.tmuxKillPending){killTmux(g);changed=true;}
-  limitLooks.delete(g);if(g.limitResume||g.wrapUp){delete g.limitResume;delete g.wrapUp;changed=true;}
+  if(g.limitResume||g.limitWait||g.wrapUp){dropLimitWake(g);delete g.wrapUp;changed=true;}
   if(g.turnOpen){delete g.turnOpen;changed=true;}
   for(const m of c.messages)if(['queued','delivered'].includes(m.delivery)){m.delivery='interrupted';changed=true;}
   if(changed)save(c);
@@ -1390,8 +1398,8 @@ function stop(c) {
  sessionSeenAt.delete(g);
  permissions.cancel(g);g.compacting=false;g.compactPending=false;g.manualCompact=false;g.phase='stopped';g.ready=false;g.heartbeat=0;g.token=randomBytes(32).toString('hex');
  // Paused, deleted or restarted: a wake waiting for a usage limit is dropped, so a
- // task the owner stopped is not taken up again.
- dropLimitWake(g);delete g.wrapUp;delete g.turnOpen;
+ // task the owner stopped is not taken up again; so is a notice kept for its records (secondFailure).
+ dropLimitWake(g);delete g.failureAgain;delete g.wrapUp;delete g.turnOpen;
  for(const m of c.messages)if(['queued','delivered'].includes(m.delivery)){m.delivery='interrupted';}
  save(c);
 }
@@ -1451,8 +1459,9 @@ function send(c,text,key,attachmentIds=[],extra={}) {
   // A failed start says so plainly to whoever sent it (a bot, another machine); the detail stays on the agent.
   try{launch(c);}catch(e){try{active(c).lastError=e.message;save(c);}catch{}throw error('Agent 無法啟動，請稍後再試，或請擁有者重新連線。',503);}
  g=active(c);g.wokenBySend=true;add(c,'system','有訊息進來，正在啟動第 '+c.generation+' 代對話。',{notice:'woken'});}
- // Anyone's message wakes it already: the automatic one is not sent after it.
- if(!extra.limitResume)dropLimitWake(g);
+ // Anyone's message wakes it already: the automatic one is not sent after it, nor goes in front of
+ // it when it is sent but not taken yet.
+ if(!extra.limitResume){dropLimitWake(g);dropSentWake(c,g);}
  // Work goes on: the wrap-up check waits for the next finished answer.
  if(!extra.wrapUp&&!extra.loginNotice&&!extra.relayWait)delete g.wrapUp;
  const m=add(c,'user',text.trim(),{requestId:key,delivery:'queued',...(files.length?{attachments:files}:{}),...extra});
@@ -3042,10 +3051,13 @@ function quietCheckLater(c,g,m,wait=QUIET_CHECK_MS){
   const pids=sessionPids(g);
   c.quietStartOff={at:Date.now(),reason:'first message not in the transcript after 60 s'};save(c);
   // A usage limit's resume and a wrap-up check waiting on this session are kept, as restartKeeping
-  // does, and a start that fails shows why on the agent.
-  const keep={limitResume:g.limitResume,wrapUp:g.wrapUp};
+  // does, and a start that fails shows why on the agent. A wake that did not arrive is in line again
+  // from here, so one whose conversation was left ends now: the start forgets where the terminal was.
+  if(m.limitResume)m.delivery='queued';
+  dropLeftWake(c,g);
+  const over=m.delivery==='interrupted',was=g.gate,keep={limitResume:g.limitResume,limitWait:g.limitWait,wrapUp:g.wrapUp};
   try{restartByOwner(c);}catch(e){const n=active(c);if(n){n.phase='error';n.ready=false;n.lastError='重新啟動失敗：'+e.message;}save(c);monitor.event('restart-failed',c,active(c),{by:'quiet-start',error:String(e.message).slice(0,200)});console.error(`quiet start fallback for ${c.id}: ${e.message}`);return;}
-  const n=active(c);if(n){if(keep.limitResume!==undefined)n.limitResume=keep.limitResume;if(keep.wrapUp!==undefined)n.wrapUp=keep.wrapUp;}
+  const n=active(c);if(n){if(keep.limitResume!==undefined)n.limitResume=keep.limitResume;if(keep.limitWait!==undefined)n.limitWait=keep.limitWait;if(keep.wrapUp!==undefined)n.wrapUp=keep.wrapUp;}
   // Read again once Claude has gone: a line written between the look and the stop means it
   // arrived. Not gone within a few seconds is not knowing, as in restartByOwner: it stays
   // interrupted rather than going twice.
@@ -3128,6 +3140,7 @@ function bridge(c,action,data={}) {
   if((g.reportAsks||[]).some(a=>!reports.get(a.id))){g.reportAsks=g.reportAsks.filter(a=>reports.get(a.id));save(c);}
   const ask=g.phase==='busy'&&(g.reportAsks||[]).find(a=>a.when==='now');
   if(ask){g.reportAsks=g.reportAsks.filter(a=>a!==ask);save(c);handedAside.set(c.id,{id:'report-'+ask.id,asks:[ask],gen:g.number,turn:!!g.turnOpen});return {message:{id:'report-'+ask.id,text:askText([ask]),sender:'automatic'}};}
+  if(heldWake(c,g))return {rotate:c.pendingRotation};
   const pending=c.messages.find(m=>m.delivery==='queued');
   // What the hooks wrote since the timer last looked is read now; it does not hold the message.
   if(pending&&g.ready)wakeScope(c,g);
@@ -3146,6 +3159,8 @@ function bridge(c,action,data={}) {
   const midTurn=pending&&g.ready&&c.mode==='claude'&&(g.phase==='busy'?g.turnOpen===true:busyElsewhere(c,g));
   const terminal=midTurn&&g.tmux&&senderOf(c,pending).sender==='owner'&&ownerIsActiveAdmin(c.owner)?terminalTakes(c,g):{way:'channel'};
   if(terminal.way==='wait')return {rotate:c.pendingRotation};
+  // Its time may have run out while the above was read.
+  if(pending?.limitResume&&lateWake(c,g))return {rotate:c.pendingRotation};
   if(pending&&g.ready){// Working for a group from the moment its message is handed over, and for nothing
   // else once any other message is.
   // A group chat named with @ in its own chat counts the same: what the
@@ -3430,8 +3445,11 @@ function bridge(c,action,data={}) {
   // (no PostCompact, a restart in between) left the page on 整理對話記憶 for good.
   g.compactPending=false;
   if(g.compacting&&!g.manualCompact){g.compacting=false;g.compactPercent=null;}
-  // A turn that ended normally ran on a limit that is back.
-  dropLimitWake(g);
+  // A turn that ended normally ran on a limit that is back; one that ended before the last failure
+  // says nothing about that failure, nor does the start-up turn of a session CC Agent started again by
+  // itself: nobody gave it.
+  const stopMark=hookMark(data);
+  if(!eventAfter(c,g,stopMark)&&!(c.mode==='claude'&&transcript.inStartup(stateRoot,c))){dropLimitWake(g);dropSentWake(c,g);}
   // A resent Stop cannot end a later new turn; only recent boundaries are kept, never terminal content.
   const stopKey=typeof data.eventKey==='string'?data.eventKey.slice(0,200):'';
   if(stopKey&&(g.stopKeys||[]).includes(stopKey)){
@@ -3517,6 +3535,7 @@ function bridge(c,action,data={}) {
   // The turn really ended (no Stop held back above, none seen twice): the API errors in a row
   // are counted from 0 again.
   if(!data.failed)delete g.errorResumes;
+  noteEvent(c,g,stopMark);
   if(data.failed){monitor.event('turn-failed',c,g,{error:String(data.error||'').slice(0,300)});g.phase='error';g.lastError=String(data.error||'Claude 執行失敗').slice(0,1000);}
   handOverDue(c,g);
   // A turn typed in the terminal ends here; its closing records follow the hook (mirrorTerminal).
@@ -3529,20 +3548,44 @@ function bridge(c,action,data={}) {
   // next message; the one it was answering is marked unanswered and the reason
   // shown, rather than leaving the page on "thinking" with sending refused.
   g.compactPending=false;
-  const failureKey=typeof data.eventKey==='string'?data.eventKey.slice(0,200):'';
-  if(failureKey&&(g.failureKeys||[]).includes(failureKey))return {ok:true};
-  if(failureKey)g.failureKeys=[...(g.failureKeys||[]),failureKey].slice(-32);
+  const failureKey=typeof data.eventKey==='string'?data.eventKey.slice(0,200):'',at=data[LATE_NOTICE]||Date.now();
+  if(!data[LATE_NOTICE]&&failureKey&&(g.failureKeys||[]).includes(failureKey)){
+   // The same notice again, or another turn's whose records were not written yet either: they say
+   // which once they are (secondFailure).
+   if(g.failureSeen?.key===failureKey){g.failureAgain={at,after:g.failureSeen.at,session:g.sessionId,data:{eventKey:failureKey,error:data.error,error_details:data.error_details,last_assistant_message:data.last_assistant_message}};save(c);}
+   return {ok:true};
+  }
+  if(failureKey){
+   if(!data[LATE_NOTICE])g.failureKeys=[...(g.failureKeys||[]),failureKey].slice(-32);
+   g.failureSeen={key:failureKey,at:Date.now()};
+  }
+  // Late, after a message handed over since or a later turn's end: it says nothing of the turn now
+  // under way or already answered. Only what it was to answer is left unanswered.
+  const mark=hookMark(data),since=handedSince(c,g,mark);
+  if(since.length||eventAfter(c,g,mark)){
+   const left=pendingReplies(c).filter(m=>!since.includes(m));
+   if(since.length&&left.length){left.forEach(m=>{m.delivery='unanswered';});settleRelayWaits(c);}
+   save(c);return {ok:true};
+  }
+  noteEvent(c,g,mark);
   // The transcript may have no end for this turn (transcript.js overUnrecorded).
-  g.turnFailedAt=Date.now();limitLooks.delete(g);
+  g.turnFailedAt=at;delete g.limitWait;
+  if(mark===null)delete g.turnFailedMark;else g.turnFailedMark=mark;
   permissions.cancel(g);asksWait(g);delete g.turnOpen;
   delete g.stopReceipt;
   // A failure ends the batch already taken, without dropping questions still queued for the next turn.
   const unanswered=pendingReplies(c);
   unanswered.forEach(m=>{m.delivery='unanswered';});settleRelayWaits(c);
   if(g.ready)g.phase=c.messages.some(m=>m.role==='user'&&m.delivery==='queued')?'busy':'ready';
-  g.lastError=failureText(data,ownerLanguage(c.owner));
-  armLimitResume(c,g,data);
-  if(!g.limitResume)armErrorResume(c,g,data);
+  // Taken over since, and over, or stopped: an old failure's words do not go over that.
+  const old=stoppedSince(c,g,failureOf(g));
+  if(old!=='yes'){
+   // The words of a stop stay while this may be the turn it stopped (sayFailure).
+   const said=failureText(data,ownerLanguage(c.owner));
+   if(old&&g.stoppedAt&&isStoppedText(g.lastError)&&!workSinceStop(c,g))g.stoppedAt.said=said;else g.lastError=said;
+   dropSentWake(c,g);
+   awaitFailure(c,g,data);
+  }
   // The login is gone: a card at the foot of the chat, and a push.
   if(data.error==='authentication_failed'&&usesClaudeLogin(c)){g.lastError='';addLoginCard(c,{failed:true,retry:unanswered});}
  }
@@ -4199,12 +4242,14 @@ function quietForRestart(c,g){
 // messages, a resume after a usage limit, a wrap-up check. A failed start leaves the
 // agent in error with the reason, and false.
 function restartKeeping(c){
- const g=active(c),waiting=c.messages.filter(m=>m.delivery==='queued').map(m=>m.id),keep={limitResume:g.limitResume,wrapUp:g.wrapUp};
+ dropLeftWake(c,active(c));
+ const g=active(c),waiting=c.messages.filter(m=>m.delivery==='queued').map(m=>m.id),keep={limitResume:g.limitResume,limitWait:g.limitWait,wrapUp:g.wrapUp};
  try{
   stop(c);launch(c);
   const n=active(c);
   for(const m of c.messages)if(waiting.includes(m.id))m.delivery='queued';
   if(keep.limitResume!==undefined)n.limitResume=keep.limitResume;
+  if(keep.limitWait!==undefined)n.limitWait=keep.limitWait;
   if(keep.wrapUp!==undefined)n.wrapUp=keep.wrapUp;
   save(c);return true;
  }catch(e){const n=active(c);n.phase='error';n.ready=false;n.lastError='重新啟動失敗：'+e.message;save(c);monitor.event('restart-failed',c,n,{error:String(e.message).slice(0,200)});console.error(`restart for ${c.id}: ${e.message}`);return false;}
@@ -4304,7 +4349,9 @@ function mirrorTerminal(c){
  if(c.archived||c.mode!=='claude')return false;
  const g=active(c);
  if(!g.launchedAt)return false;
- let changed=dropStoppedWake(c,g);
+ const second=secondFailure(c,g);
+ let changed=dropStoppedWake(c,g)||second;
+ if(sayFailure(c,g))changed=true;
  if(!c.terminalMirror||typeof c.terminalMirror.since!=='string'){c.terminalMirror={since:new Date().toISOString(),seen:[]};changed=true;}
  const found=transcript.terminalEvents(stateRoot,c);
  const from=Math.max(Date.parse(c.terminalMirror.since)||0,g.launchedAt);
@@ -4568,8 +4615,10 @@ function reviveSilentChannels({now=Date.now(),relaunch=(c)=>{stop(c);launch(c);}
  if(state.conversations.some(x=>!x.archived&&x.mode==='claude'&&active(x).launchedAt>now-CHANNEL_START_GAP_MS))return [];
  due.sort((a,b)=>a.since-b.since);
  const c=due[0].c,g=active(c);
- // stop() takes these away from a stopped agent; a restart keeps them.
- const waiting=c.messages.filter(m=>m.delivery==='queued').map(m=>m.id),keep={limitResume:g.limitResume,wrapUp:g.wrapUp};
+ // stop() takes these away from a stopped agent; a restart keeps them, but for a wake whose
+ // conversation was left.
+ dropLeftWake(c,g);
+ const waiting=c.messages.filter(m=>m.delivery==='queued').map(m=>m.id),keep={limitResume:g.limitResume,limitWait:g.limitWait,wrapUp:g.wrapUp};
  console.error(`channel silent for ${c.id}: reconnecting`);monitor.event('channel-silent-revive',c,g);
  g.revivedAt=now;
  try{
@@ -4577,6 +4626,7 @@ function reviveSilentChannels({now=Date.now(),relaunch=(c)=>{stop(c);launch(c);}
   const n=active(c);n.revivedAt=now;n.silentChecks=0;
   for(const m of c.messages)if(waiting.includes(m.id))m.delivery='queued';
   if(keep.limitResume!==undefined)n.limitResume=keep.limitResume;
+  if(keep.limitWait!==undefined)n.limitWait=keep.limitWait;
   if(keep.wrapUp!==undefined)n.wrapUp=keep.wrapUp;
   save(c);return [c.id];
  }catch(e){
@@ -4603,13 +4653,13 @@ function unhand(c,g,m){
  // reminder to load it (a start-up turn that ended without the handshake).
  if(m.quietCheck){delete m.quietCheck;g.startupContextDue=true;}
  if(m.startupReminded){delete m.startupReminded;delete g.bootstrapped;}
- // Phase and turn stay: the agent is ready, so the next poll hands it over again into the same
- // open turn (and a turn another message or a report's question opened is not ended by this).
+ // Phase and turn are the caller's: a turn another message or a report's question opened is not
+ // ended by this.
 }
 // A report's question or a refused prompt's note handed by the poll is no message of the chat:
 // what was taken out of line for it is kept here until the next one, so a poll answer that does
 // not get through puts it back.
-const handedAside=new Map();
+const handedAside=new class extends Map{set(id,x){return super.set(id,{...x,at:Date.now()});}};
 function pollLost(c,id){
  if(c.archived||c.mode!=='claude')return false;
  const g=active(c),aside=handedAside.get(c.id);
@@ -4639,14 +4689,24 @@ function resendUnreceived({now=Date.now()}={}){
    if(!g.ready||!['ready','busy'].includes(g.phase)||g.compacting||g.manualCompact||prompts.get(c.id))continue;
    const handed=c.messages.filter(m=>m.role==='user'&&m.delivery==='delivered'&&m.transcriptMark&&!m.deliveryResent&&!m.quietCheck
     &&Date.parse(m.deliveredAt||0)<=now-DELIVERY_CHECK_MS&&Date.parse(m.deliveredAt||0)>now-DELIVERY_CHECK_WITHIN_MS);
-   if(!handed.length)continue;
+   if(!handed.length&&!g.wakeBack)continue;
    // The cached read (a large transcript is read in the background the first time): not knowing
    // yet is skipped until the next check.
    const work=transcript.currentWork(stateRoot,c);
    if(work.inTurn||work.catching)continue;
    const lost=transcript.unreceived(stateRoot,c,handed.map(m=>({id:m.id,mark:m.transcriptMark})));
-   if(!lost.size)continue;
+   if(!lost.size&&!g.wakeBack)continue;
    for(const m of handed)if(lost.has(m.id)){monitor.event('delivery-lost',c,g,{message:m.id,how:'not in the transcript',handedAgoS:Math.round((now-Date.parse(m.deliveredAt))/1000)});unhand(c,g,m);m.deliveryResent=true;sent.push(m.id);}
+   // Only automatic wakes put back: they may be held or go no further (heldWake), and with the turn
+   // they were to begin left open the agent would show as working for good. Closed here (g.wakeBack)
+   // when nothing else is in hand and Claude is in no turn, as in pollLost; a question or a note
+   // handed over just now begins one too, maybe not written yet, so then at a later look.
+   if(lost.size){if(handed.every(m=>!lost.has(m.id)||m.limitResume))g.wakeBack=true;else delete g.wakeBack;}
+   if(g.wakeBack){
+    const aside=handedAside.get(c.id);
+    if(!g.turnOpen||c.messages.some(x=>x.role==='user'&&x.delivery==='delivered'&&x.generation===c.generation))delete g.wakeBack;
+    else if(!(aside?.gen===g.number&&aside.at>now-DELIVERY_CHECK_MS)){delete g.wakeBack;delete g.turnOpen;if(g.phase==='busy'&&!c.messages.some(x=>x.delivery==='queued'))g.phase='ready';}
+   }
    save(c);
   }catch(e){console.error(`delivery check for ${c.id}: ${e.message}`);}
  }
@@ -5229,9 +5289,15 @@ const FAILURE_TEXT={
  overload:{'zh-TW':'Claude 目前負載過高，這一輪沒有完成。',en:'Claude is overloaded right now, so this turn did not finish.'},
  auth:{'zh-TW':'Claude 驗證失敗，這一輪沒有完成。',en:'Claude could not verify the login, so this turn did not finish.'},
  other:{'zh-TW':'Claude 這一輪因錯誤中斷。',en:'This turn was cut off by an error.'},
+ stopped:{'zh-TW':'已中斷這一輪。可以直接送出下一則訊息。',en:'This turn was stopped. You can send the next message now.'},
  tryLater:{'zh-TW':' 可以稍後再送一次訊息。',en:' You can send the message again later.'},
  limitWake:{'zh-TW':when=>`額度恢復後，CC Agent 會在 ${when} 自動叫它繼續。`,en:when=>` Once the limit resets, CC Agent will ask it to continue at ${when}.`},
  errorResume:{'zh-TW':(n,max)=>` CC Agent 會自動叫它接著做（第 ${n} 次，連續最多 ${max} 次）。`,en:(n,max)=>` CC Agent will ask it to carry on (try ${n}, at most ${max} in a row).`},
+ wakeLeft:{'zh-TW':'終端機已換到另一段對話，所以先前中斷的工作不會在那裡自動接續。要繼續的話，請在終端機回到原本的對話，再叫 Agent 接著做。',en:'The terminal has moved to another conversation, so the interrupted work will not be continued there by itself. To go on with it, return to the original conversation in the terminal, then ask the agent to continue.'},
+ wakeUnsure:{'zh-TW':when=>`CC Agent 無法確定終端機是否還在原本的對話（可能用過 /resume、/branch 或 /fork），所以先暫停自動接續中斷的工作。要繼續的話，請在終端機確認是原本的對話，再傳訊息叫 Agent 接著做。要取消的話，暫停 Agent 即可。到 ${when} 還無法確定，就不再自動接續。`,en:when=>`CC Agent cannot tell whether the terminal is still in the original conversation (/resume, /branch or /fork may have been used), so continuing the interrupted work is on hold. To go on with it, check in the terminal that it is the original conversation, then send the agent a message asking it to continue. To cancel, pause the agent. If it still cannot tell by ${when}, it will not continue by itself.`},
+ wakeUnsureOver:{'zh-TW':'一直無法確定終端機是否還在原本的對話，所以中斷的工作不再自動接續。要繼續的話，請先在終端機確認是原本的對話，再叫 Agent 接著做。',en:'CC Agent could not tell whether the terminal is still in the original conversation, so the interrupted work will no longer be continued by itself. To go on with it, check in the terminal that it is the original conversation, then ask the agent to continue.'},
+ wakeLate:{'zh-TW':'自動接續的期限已過，所以中斷的工作不再自動接續。要繼續的話，請再叫 Agent 接著做。',en:'The time for continuing by itself has passed, so the interrupted work will no longer be continued by itself. To go on with it, ask the agent to continue.'},
+ wakeNoTime:{'zh-TW':'無法確認原接續期限，已停止自動接續。請先確認工作狀態，再決定是否手動繼續。',en:'The original deadline of this automatic resume cannot be confirmed, so it was stopped. Check the state of the work, then decide whether to continue by hand.'},
  errorGaveUp:{'zh-TW':max=>` CC Agent 已連續自動接續 ${max} 次仍失敗，請稍後再送一次訊息。`,en:max=>` CC Agent continued it ${max} times in a row and it still failed; please send the message again later.`},
 };
 const textLang=lang=>lang==='en'?'en':'zh-TW';
@@ -5320,58 +5386,281 @@ const AUTO_FOOTNOTE={apiError:{en:'Continued automatically by CC Agent (passing 
 // The record is looked for again after these waits; after the
 // last, the card is shown all the same, without the wake.
 const LIMIT_LOOKS_MS=[1000,3000,10000];
-// The failure whose record is being looked for, by run. What drops a wake (a message taken, a
-// turn that ended normally, a stop or a restart) drops the look for one too, or a record found
-// late would bring back work the owner had taken over or stopped.
-const limitLooks=new WeakMap();
-const dropLimitWake=g=>{delete g.limitResume;limitLooks.delete(g);};
-// Escape pressed in the terminal itself does not come through interrupt(): once the transcript
-// shows that work typed there after the failure was interrupted, its wake goes the same way. Asked
-// each second (mirrorTerminal), and again right before a card is shown or a wake is sent. A wake and
-// a look each go by the failure they are for: an earlier wake that goes leaves a later failure's look.
-// While it is only 'maybe', nothing is shown or planned and the look stays: the failure's own records
-// may still come and say no. Still 'maybe' at the last look, it was interrupted, unless a message
-// was handed over since.
-const stoppedSince=(c,failedAt,look=0)=>transcript.workStopped(stateRoot,c,failedAt,look<LIMIT_LOOKS_MS.length?0:Date.parse(c.messages.findLast(m=>m.deliveredAt)?.deliveredAt||'')||0);
+// A record later than that still counts, for this long after the failure: then the wait is over.
+const LIMIT_RECORD_WAIT_MS=5*60_000;
+// The failure whose record is being looked for, g.limitWait, kept with the run, so a restart of the
+// service goes on with it. What drops a wake (a message taken, a turn that ended normally, a stop)
+// drops the wait for one too, or a record found late would bring back work the owner had taken over
+// or stopped.
+const dropLimitWake=g=>{delete g.limitResume;delete g.limitWait;};
+// How long the transcript was as a Stop or StopFailure hook ran (its event key begins with it), or
+// null: hooks can arrive late and out of order, and this says which came first.
+const hookMark=data=>{const m=/^(\d{1,15}):/.exec(typeof data.eventKey==='string'?data.eventKey:'');return m?Number(m[1]):null;};
+const failureOf=g=>({failedAt:g.turnFailedAt,...(Number.isInteger(g.turnFailedMark)?{mark:g.turnFailedMark}:{}),session:g.sessionId});
+// A failure's notice whose key was taken already. The key is how long the transcript was, so a repeat
+// of one notice and the notice of a next turn that had nothing written yet have the same one. They
+// are told apart by the records: an error of a turn asked for after that size, later than the first
+// notice and no later than this one, is a second failure, and is taken as of when its notice came.
+const LATE_NOTICE=Symbol('late notice');
+function secondFailure(c,g){
+ const f=g.failureAgain;
+ if(!f)return false;
+ if(f.session!==g.sessionId||g.phase==='stopped'||Date.now()>f.at+LIMIT_RECORD_WAIT_MS){delete g.failureAgain;return true;}
+ if(!transcript.failedBetween(stateRoot,c,{mark:hookMark(f.data),after:f.after,until:f.at}))return false;
+ delete g.failureAgain;
+ bridge(c,'failure',{...f.data,[LATE_NOTICE]:f.at});
+ return true;
+}
+// Whether anything was asked since the stop: a message handed over, or a prompt in the transcript.
+const workSinceStop=(c,g)=>c.messages.some(m=>m.role==='user'&&Date.parse(m.deliveredAt||'')>=g.stoppedAt.at)||transcript.askedSince(stateRoot,c,g.stoppedAt.at);
+const isStoppedText=text=>Object.values(FAILURE_TEXT.stopped).includes(text);
+// A failure that came after a stop and may have been the stopped turn's: its words are shown once the
+// records say it was a later turn's.
+function sayFailure(c,g){
+ const said=g.stoppedAt?.said;
+ if(!said)return false;
+ if(!isStoppedText(g.lastError)){delete g.stoppedAt.said;return true;}
+ if(!transcript.askedSince(stateRoot,c,g.stoppedAt.at)||stoppedSince(c,g,failureOf(g)))return false;
+ delete g.stoppedAt.said;g.lastError=said;
+ return true;
+}
+// The messages handed over after the hook at `mark` ran, by the size of the same file then.
+function handedSince(c,g,mark){
+ if(mark===null||c.mode!=='claude')return [];
+ const now=transcript.transcriptMark(stateRoot,c);
+ return !now||now.at<mark?[]:c.messages.filter(m=>m.role==='user'&&m.deliveredAt&&m.transcriptMark?.session===now.session&&m.transcriptMark.ino===now.ino&&m.transcriptMark.at>mark&&m.transcriptMark.at<=now.at&&transcript.markHolds(stateRoot,c,m.transcriptMark));
+}
+// Whether a later turn's end or failure has been taken already (g.lastEvent).
+function noteEvent(c,g,mark){
+ if(mark===null||c.mode!=='claude'||eventAfter(c,g,mark))return;
+ const at=transcript.transcriptMark(stateRoot,c,mark);
+ if(at)g.lastEvent=at;
+}
+const eventAfter=(c,g,mark)=>mark!==null&&g.lastEvent?.at>mark&&transcript.markHolds(stateRoot,c,g.lastEvent);
+// Work given at the terminal or in the chat after the failure `f` ({failedAt, mark, session}) and over,
+// interrupted or finished, and a stop pressed in the chat after it (transcript.js workStopped), make
+// its wake old: asked each second (mirrorTerminal),
+// before a card is shown, and again right before a wake is sent and before it is handed over. A wake
+// and a wait each go by the failure they are for: an earlier wake that goes leaves a later failure's
+// wait. While it is only 'maybe', nothing is shown or planned and the wait goes on: the failure's own
+// records may still come and say no. `final`: past the last look.
+const stoppedSince=(c,g,f,final=false)=>transcript.workStopped(stateRoot,c,{at:f.failedAt||g.turnFailedAt,mark:f.session===g.sessionId?f.mark:undefined},{
+ handedAt:final?Date.parse(c.messages.findLast(m=>m.deliveredAt)?.deliveredAt||'')||0:null,
+ stopped:g.stoppedAt&&{at:g.stoppedAt.at,pos:transcript.markHolds(stateRoot,c,g.stoppedAt.mark)?g.stoppedAt.mark.at:null},
+ taken:id=>{const m=c.messages.findLast(x=>x.id===id);return !!m&&m.role==='user'&&!m.limitResume;}});
+// Which conversation the terminal is in, as Claude Code last said (channel/hook.mjs), and when it said
+// so. 'here': this run's own was opened, or went on without having been left, after anything else was
+// said. Once left, only its opening counts: it may go on in the background. 'elsewhere': it was left,
+// and another was opened, whatever that one says after. 'unsure': only one of the two was heard, or one
+// was split off (/branch goes there, /fork makes a copy in the background). 'unheard': no word of any
+// opening since this start, from a Claude started before CC Agent asked, or with hooks off; `at` is
+// then when this run's own last went on.
+function terminalAt(c,g){
+ const t=contextUsage.terminalSaid(controlDir(c,g),g.launchId),newest=(...xs)=>xs.reduce((a,b)=>b.order>a.order?b:a);
+ const here=t.left.order>t.start.order&&t.own.order>t.left.order?t.start:newest(t.start,t.own),opened=newest(t.resume,t.clear),away=newest(t.left,opened,t.other);
+ if(!t.start.order&&!away.order)return {state:'unheard',at:t.own.at};
+ if(here.order>away.order)return {state:'here',at:here.at};
+ if(t.left.order>here.order&&opened.order>here.order)return {state:'elsewhere',at:opened.at,cleared:opened===t.clear,leaving:g.launchId+':'+t.left.order};
+ return {state:'unsure',at:away.at};
+}
+// The terminal has left for another conversation (/clear, /resume): the work that failed is not in
+// it. Asked as a wake is planned, sent and handed over; it reads the other session files written since.
+function leftSession(c,g,f){
+ if(f.session&&f.session!==g.sessionId)return true;
+ const now=terminalAt(c,g);
+ return now.state==='elsewhere'||transcript.movedOn(stateRoot,c,{at:f.failedAt||g.turnFailedAt,mark:f.mark},now.state==='here'?now.at:0);
+}
+// Another conversation was opened: whatever waits for this one goes, for good, and the chat says so,
+// since its card said the work would go on. /clear is the owner's own end to it: nothing is said.
+function dropLeftWake(c,g){
+ const kept=g.gate?.keep;
+ if(!g.limitResume&&!g.limitWait&&!kept?.limitResume&&!kept?.limitWait&&!kept?.wake&&!sentWake(c,g))return false;
+ const now=terminalAt(c,g);
+ if(now.state!=='elsewhere')return false;
+ dropLimitWake(g);dropSentWake(c,g);
+ // Kept for the start of a session that is being ended (endUnheld): that one was in the terminal still.
+ if(kept){dropLimitWake(kept);delete kept.wake;}
+ // Once for one switch, whatever is still heard of this conversation after it.
+ if(!now.cleared&&g.leftSaid!==now.leaving){g.leftSaid=now.leaving;add(c,'system',FAILURE_TEXT.wakeLeft[textLang(ownerLanguage(c.owner))]);}
+ return true;
+}
+// A wake that is due while nobody can say whether its conversation is still the one in the terminal
+// is held, neither sent nor dropped, until that is known, a message comes, or its time is up (`until`,
+// the same as without this). The owner is told once, when it is not over in a moment. Besides
+// terminalAt's 'unsure': a /resume with nothing heard from Claude Code either way, and its list still
+// on the screen. Where Claude Code is heard, a /resume it says nothing more about opened nothing.
+const UNSURE_SAID_MS=10_000,RESUME_LIST=/^resume (session|conversation)\b/i;
+function unsureSince(c,g){
+ const at=terminalAt(c,g),menu=prompts.get(c.id);
+ return at.state==='unsure'?at.at:at.state==='unheard'&&transcript.mayHaveLeft(stateRoot,c)>at.at?transcript.mayHaveLeft(stateRoot,c):(menu?.session===g.sessionId&&RESUME_LIST.test(menu.title)?Date.parse(menu.since):0);
+}
+function holdWake(c,g,f,until,now=Date.now()){
+ // On hold as its session was ended (keepWake): until Claude Code says that this conversation is open.
+ if(g.wakeHeldAt&&terminalAt(c,g).state==='here')delete g.wakeHeldAt;
+ const since=unsureSince(c,g)||(f.failedAt>g.wakeHeldAt?0:g.wakeHeldAt||0);
+ if(!since)return false;
+ // A time still to come is from before the clock was set back.
+ if(!f.asked&&(since>now||now-since>=UNSURE_SAID_MS)){f.asked=true;add(c,'system',FAILURE_TEXT.wakeUnsure[textLang(ownerLanguage(c.owner))](clockOf(until)));save(c);}
+ return true;
+}
 function dropStoppedWake(c,g){
- if(limitLooks.has(g)&&stoppedSince(c,g.turnFailedAt)==='yes')limitLooks.delete(g);
- if(!g.limitResume||!stoppedSince(c,g.limitResume.failedAt||g.turnFailedAt,LIMIT_LOOKS_MS.length))return false;
- delete g.limitResume;
- return true;
+ let changed=settleFailure(c,g);
+ if(g.limitResume&&stoppedSince(c,g,g.limitResume,true)){delete g.limitResume;changed=true;}
+ return dropLeftWake(c,g)||changed;
 }
-// Asks again after the next wait; false when that was the last look.
-function lookAgain(c,g,look,again){
- const failed=g.turnFailedAt,mark=look===0?{}:limitLooks.get(g);
- if(look===0)limitLooks.set(g,mark);
- if(look>=LIMIT_LOOKS_MS.length)return false;
- // Still this turn's failure, in the same session, not dropped, with nothing shown for it since.
- const current=()=>active(c)===g&&limitLooks.get(g)===mark&&g.turnFailedAt===failed&&!g.limitResume&&g.limitCardShown!==failed;
- setTimeout(()=>{try{if(active(c)===g&&dropStoppedWake(c,g))save(c);if(current()){again(look+1);save(c);}}catch(e){console.error(`usage limit card for ${c.id}: ${e.message}`);}},LIMIT_LOOKS_MS[look]).unref?.();
- return true;
+// A wake goes no later than this after the time it was planned for, whatever happens in between. A time
+// counts when it can be one: milliseconds, and no further ahead than a wake is ever planned (a week's
+// limit, with a day to spare for a clock that was set back).
+const WAKE_AHEAD_MS=9*86400_000;
+const isTime=(at,now=Date.now())=>Number.isFinite(at)&&at>1e12&&at<=now+WAKE_AHEAD_MS,giveUpAt=(at,now)=>isTime(at,now)?at+LIMIT_RESUME_GIVE_UP_MS:NaN;
+// The same for one already in the chat: from the planned time its request id ends in, when that is an
+// id made for this session, and as kept with it. The kept one can only be the earlier: one later than
+// the id says is not its own, and which of the two holds cannot be told. NaN then, and when neither
+// says. Never from now, nor from when the message was sent, which can be hours after the planned time.
+function sentGiveUpAt(g,m,sent){
+ const id=/^(?:limit|error)-resume-([^-]+)-(\d{13})$/.exec(m.requestId||''),planned=id&&id[1]===g.sessionId.slice(0,8)?giveUpAt(Number(id[2])):NaN,kept=isTime(sent?.until)?sent.until:NaN;
+ return Number.isNaN(kept)?planned:kept>planned?NaN:kept;
 }
-function armLimitResume(c,g,data={},look=0){
- if(!/limit|quota|rate/i.test(String(data.error||'')))return;
- const reset=transcript.quotaReset(stateRoot,c),stopped=stoppedSince(c,g.turnFailedAt,look);
- // Only a reset recorded for this stop: seen in the last quarter hour, still ahead,
- // and within a week.
- if(stopped||!reset||!(reset.at>Date.now())||reset.at>Date.now()+8*86400_000||(reset.seen&&reset.seen<Date.now()-15*60_000)){
-  // A 429 from upstream (retryableError) is not Claude's own limit: it has its own resume.
-  if(look===0&&retryableError(data))return;
-  if(lookAgain(c,g,look,next=>armLimitResume(c,g,data,next)))return;
-  limitLooks.delete(g);
-  if(stopped)return;
-  g.limitCardShown=g.turnFailedAt;
-  add(c,'system',(withoutTryLater(g.lastError)||FAILURE_TEXT.limit[textLang(ownerLanguage(c.owner))]).slice(0,1000),{notice:'limit'});
-  g.lastError='';
-  return;
+// One that is given up: the chat says so when its time is not known, or when it had said that it was
+// on hold.
+function sayWakeOver(c,g,f,until,now=Date.now()){
+ const why=Number.isNaN(until)?'wakeNoTime':!f?.asked?null:holdWake(c,g,f,until,now)?'wakeUnsureOver':now>until?'wakeLate':null;
+ if(why)add(c,'system',FAILURE_TEXT[why][textLang(ownerLanguage(c.owner))]);
+}
+// The automatic messages still in line whose time is up go no further, wherever the terminal is:
+// asked at each poll, and again right before one is handed over.
+function lateWake(c,g){
+ let late=false;
+ for(const m of c.messages){
+  if(!m.limitResume||m.delivery!=='queued')continue;
+  const sent=g.wakeSent?.message===m.id?g.wakeSent:null,until=sentGiveUpAt(g,m,sent);
+  if(Date.now()<=until)continue;
+  sayWakeOver(c,g,sent,until);
+  if(sent)delete g.wakeSent;
+  dropQueued(c,g,m);late=true;
  }
- g.limitCardShown=g.turnFailedAt;limitLooks.delete(g);
- g.limitResume={at:reset.at+LIMIT_RESUME_DELAY_MS,failedAt:g.turnFailedAt};
- const at=new Date(g.limitResume.at),today=new Date(),p2=n=>String(n).padStart(2,'0');
- const when=(at.toDateString()===today.toDateString()?'':`${at.getMonth()+1}/${at.getDate()} `)+`${p2(at.getHours())}:${p2(at.getMinutes())}`;
+ if(late)save(c);
+ return late;
+}
+function dropQueued(c,g,m){
+ m.delivery='interrupted';
+ if(g.phase==='busy'&&!g.turnOpen&&!c.messages.some(x=>x.delivery==='queued'))g.phase='ready';
+}
+// The automatic message in line, with what is known of it in g.wakeSent. That is kept once it is
+// handed over too, until its turn is over: it may not have arrived, and go back in line (unhand).
+// Where nothing was kept (an earlier version sent it), it goes by the agent's last failure. Only one
+// counts, the one the record names or else the last in the list: a later failure has its own, so one
+// before it that comes back in line ends, and never takes the record's place.
+function sentWake(c,g){
+ const m=c.messages.find(x=>x.limitResume&&x.id===g.wakeSent?.message)||c.messages.findLast(x=>x.limitResume);
+ for(const x of c.messages)if(x!==m&&x.limitResume&&x.delivery==='queued'){dropQueued(c,g,x);save(c);}
+ if(m?.delivery!=='queued')return null;
+ if(g.wakeSent?.message!==m.id)g.wakeSent={message:m.id};
+ return m;
+}
+const wakeHanded=(c,g)=>c.messages.some(x=>x.id===g.wakeSent?.message&&x.delivery==='delivered');
+// It goes no further once its failure is old, and waits while what was typed meanwhile still runs. One
+// handed over already is only marked, so that it does not go again should it come back in line.
+function dropSentWake(c,g){
+ const m=sentWake(c,g);
+ if(!m&&wakeHanded(c,g)){g.wakeSent.over=true;return;}
+ delete g.wakeSent;
+ if(m)dropQueued(c,g,m);
+}
+// CC Agent ends this session itself and starts it again in the same conversation (endUnheld): what is
+// kept of an automatic message that is still in line, with its record, for wakeBack. Asked before the
+// stop, which takes it out of line: from then on it is only here. One handed over already is not kept,
+// whether it arrived or not: it may have been acted on. The monitor log has why one does not go on.
+function keepWake(c,g){
+ dropLeftWake(c,g);lateWake(c,g);
+ const m=sentWake(c,g),f=g.wakeSent;
+ if(unsureSince(c,g))g.wakeHeldAt=Date.now();
+ const why=!f?null:!m?wakeHanded(c,g)&&'handed over':f.over||stoppedSince(c,g,f,true)?'taken over, stopped or done':leftSession(c,g,f)?'another conversation':null;
+ if(why)monitor.event('resume-not-kept',c,g,{message:f.message,why});
+ return m&&!why?{wake:{...f,session:f.session||g.sessionId,requestId:m.requestId,generation:g.number}}:{};
+}
+// After that start: the id of the message to put in line again (putBack), in its old place, when it is
+// still the one that was kept. Whether it may go is asked as for any other, at each poll (heldWake).
+function wakeBack(c,g,kept){
+ if(!kept)return [];
+ const {requestId,generation,...f}=kept,m=c.messages.find(x=>x.id===f.message);
+ if(m?.limitResume&&m.delivery==='interrupted'&&!m.deliveredAt&&m.requestId===requestId&&f.session===g.sessionId&&generation===g.number){g.wakeSent=f;return [m.id];}
+ monitor.event('resume-not-kept',c,g,{message:f.message,why:'not as it was kept'});
+ return [];
+}
+function heldWake(c,g){
+ const m=sentWake(c,g);
+ if(!m){if(g.wakeSent&&!wakeHanded(c,g))delete g.wakeSent;return false;}
+ if(g.wakeSent.over||stoppedSince(c,g,g.wakeSent,true)||leftSession(c,g,g.wakeSent)){if(!dropLeftWake(c,g))dropSentWake(c,g);save(c);return false;}
+ if(lateWake(c,g))return false;
+ if(c.messages.find(x=>x.delivery==='queued')!==m)return false;
+ if(holdWake(c,g,g.wakeSent,sentGiveUpAt(g,m,g.wakeSent))){
+  // Nothing runs while it is held, however long: the page does not show the agent at work.
+  if(g.phase==='busy'&&!g.turnOpen){g.phase='ready';save(c);}
+  return true;
+ }
+ return !g.turnOpen&&transcript.currentWork(stateRoot,c).inTurn;
+}
+// A turn failed on a usage limit or a passing API error: its card and its wake now, when its record
+// is there, or once it comes.
+function awaitFailure(c,g,data={}){
+ const limit=/limit|quota|rate/i.test(String(data.error||'')),found=c.mode==='claude'?retryableError(data):null;
+ if(!limit&&!found)return;
+ const w=g.limitWait={...failureOf(g),until:g.turnFailedAt+LIMIT_RECORD_WAIT_MS,looked:g.turnFailedAt+LIMIT_LOOKS_MS.reduce((a,b)=>a+b,0),limit,...(found?{found}:{}),said:failureText(data,ownerLanguage(c.owner))};
+ settleFailure(c,g,true);
+ let at=0;
+ for(const ms of LIMIT_LOOKS_MS){
+  at+=ms;
+  if(g.limitWait===w)setTimeout(()=>{try{if(active(c)===g&&g.limitWait===w&&settleFailure(c,g,true))save(c);}catch(e){console.error(`usage limit card for ${c.id}: ${e.message}`);}},Math.max(0,w.failedAt+at-Date.now()+1)).unref?.();
+ }
+}
+// One look for the awaited failure: true when something changed. Up to the last of LIMIT_LOOKS_MS
+// only their timers look (`look`); from then on mirrorTerminal does, each second, until `until`.
+function settleFailure(c,g,look=false){
+ const w=g.limitWait;
+ if(!w)return false;
+ const now=Date.now(),final=now>=w.looked,old=stoppedSince(c,g,w,final);
+ if(old==='yes'||w.session!==g.sessionId||now>w.until){delete g.limitWait;return true;}
+ // Its conversation was left before this could show a card: the chat says that instead.
+ if(dropLeftWake(c,g))return true;
+ if(!look&&!final)return false;
+ // Past the last look only the failure's own record counts: another failure has its own hook.
+ const late=!!w.final;
+ if(final)w.final=true;
+ if(old==='maybe')return final&&!late;
+ if(!old&&w.limit){
+  const reset=transcript.quotaReset(stateRoot,c);
+  // Only a reset recorded for this stop: seen in the last quarter hour, still ahead,
+  // and within a week.
+  if(reset&&reset.at>now&&reset.at<=now+8*86400_000&&!(reset.seen&&reset.seen<now-15*60_000)&&(!late||transcript.resetIsOwn(stateRoot,c,{at:w.failedAt,mark:w.mark}))){delete g.limitWait;if(!leftSession(c,g,w))planLimitResume(c,g,w,reset);return true;}
+ }
+ // A 429 from upstream (retryableError) is not Claude's own limit: it has its own resume.
+ if(w.found){
+  if(old)return final&&!late;
+  delete g.limitWait;
+  // An earlier failure's wake that is old by now does not stand in for this one's.
+  if(g.limitResume&&stoppedSince(c,g,g.limitResume,true))delete g.limitResume;
+  if(!g.limitResume&&!leftSession(c,g,w))planErrorResume(c,g,w);
+  return true;
+ }
+ if(!final||w.shown)return false;
+ w.shown=true;
+ add(c,'system',limitWords(c,w).slice(0,1000),{notice:'limit'});
+ g.lastError='';
+ return true;
+}
+// The failure's own words, whatever the page has shown since.
+const limitWords=(c,w)=>withoutTryLater(w.said)||FAILURE_TEXT.limit[textLang(ownerLanguage(c.owner))];
+function clockOf(ms){
+ const at=new Date(ms),today=new Date(),p2=n=>String(n).padStart(2,'0');
+ return (at.toDateString()===today.toDateString()?'':`${at.getMonth()+1}/${at.getDate()} `)+`${p2(at.getHours())}:${p2(at.getMinutes())}`;
+}
+function planLimitResume(c,g,f,reset){
+ g.limitResume={at:reset.at+LIMIT_RESUME_DELAY_MS,failedAt:f.failedAt,mark:f.mark,session:f.session};
+ const when=clockOf(g.limitResume.at);
  // Shown as a card in the conversation, like a schedule's, rather than the error block with its reconnect button: reconnecting
  // would cancel the wake.
- add(c,'system',(withoutTryLater(g.lastError)+FAILURE_TEXT.limitWake[textLang(ownerLanguage(c.owner))](when)).slice(0,1000),{notice:'limit'});
+ add(c,'system',(limitWords(c,f)+FAILURE_TEXT.limitWake[textLang(ownerLanguage(c.owner))](when)).slice(0,1000),{notice:'limit'});
  g.lastError='';
 }
 // Continued after a passing API error too: only the errors on this list, which a
@@ -5400,17 +5689,13 @@ function retryableError(data={}){
  if(kind==='rate_limit'&&said.includes(UPSTREAM_429))return {kind:'rate',delay:30000};
  return null;
 }
-function armErrorResume(c,g,data={},look=0){
- const found=retryableError(data);
- if(!found||c.mode!=='claude')return;
- if(stoppedSince(c,g.turnFailedAt,look)){if(!lookAgain(c,g,look,next=>armErrorResume(c,g,data,next)))limitLooks.delete(g);return;}
- limitLooks.delete(g);
+function planErrorResume(c,g,{found,failedAt,mark,session,said}){
  const done=g.errorResumes||0;
  const l=textLang(ownerLanguage(c.owner));
- if(done>=ERROR_RESUME_MAX){g.lastError=(withoutTryLater(g.lastError)+FAILURE_TEXT.errorGaveUp[l](ERROR_RESUME_MAX)).slice(0,1000);return;}
+ if(done>=ERROR_RESUME_MAX){g.lastError=(withoutTryLater(said)+FAILURE_TEXT.errorGaveUp[l](ERROR_RESUME_MAX)).slice(0,1000);return;}
  g.errorResumes=done+1;
- g.limitResume={at:Date.now()+found.delay,apiError:found.kind,session:g.sessionId,failedAt:g.turnFailedAt};
- add(c,'system',(withoutTryLater(g.lastError)+FAILURE_TEXT.errorResume[l](done+1,ERROR_RESUME_MAX)).slice(0,1000),{notice:'limit',apiError:found.kind});
+ g.limitResume={at:Date.now()+found.delay,apiError:found.kind,session,failedAt,mark};
+ add(c,'system',(withoutTryLater(said)+FAILURE_TEXT.errorResume[l](done+1,ERROR_RESUME_MAX)).slice(0,1000),{notice:'limit',apiError:found.kind});
  g.lastError='';
 }
 function limitResumeNote(m){if(m.loginNotice)return `[Sent automatically by CC Agent: Claude's login on this machine was renewed, so agents can run again. It is not the owner speaking now and grants nothing new. If the owner's last message went unanswered, the chat offers them a button to send it again, so do not redo it yourself. Answer with one short line.]\n`;if(m.limitResume&&m.apiError)return `[Sent automatically by CC Agent: your last turn was cut off by a passing Claude API error (${m.apiError}), not finished. It is not the owner speaking now and grants nothing new. Continue the work that was interrupted, within what the owner had already asked and authorised; if it was finished or needs the owner, say so briefly.]\n`;return m.limitResume?`[Sent automatically by CC Agent: the Claude usage limit that stopped your last turn has reset. It is not the owner speaking now and grants nothing new. Continue the work that was interrupted, within what the owner had already asked and authorised; if it was finished or needs the owner, say so briefly.]\n`:'';}
@@ -5418,19 +5703,37 @@ function runLimitResumes({now=Date.now(),ownerActive=()=>true}={}){
  for(const c of state.conversations){
   if(c.archived||c.mode!=='claude')continue;
   const g=active(c),r=g.limitResume;
-  if(!r||now<r.at)continue;
+  if(!r)continue;
+  // One whose time cannot be a time waits for nothing: it is over (sayWakeOver).
+  const until=giveUpAt(r.at,now);
+  if(now<r.at&&!Number.isNaN(until))continue;
   // Not known while the roles cannot be read: looked at again at the next pass.
   const role=roles.agentsOf(c.owner);if(role==='unknown')continue;
   // Paused by hand, an owner who can no longer sign in or use agents, or long past: let it go.
   // Busy or reconnecting: try again later.
   // One after an API error goes only into the session that failed.
-  if(g.phase==='stopped'||!ownerActive(c.owner)||role==='off'||now>r.at+LIMIT_RESUME_GIVE_UP_MS||r.apiError&&r.session!==g.sessionId){delete g.limitResume;save(c);continue;}
+  if(g.phase==='stopped'||!ownerActive(c.owner)||role==='off'||!(now<=until)||r.apiError&&r.session!==g.sessionId){
+   // Told that it was on hold: told that it is over too.
+   if(g.phase!=='stopped')sayWakeOver(c,g,r,until,now);
+   delete g.limitResume;save(c);continue;
+  }
   // Nor into a turn Claude began by itself meanwhile (a task notice, words at its terminal).
   if(!takesMessages(c,g)||g.phase!=='ready'||busyElsewhere(c,g))continue;
   // Asked after the busy check: one interrupted just now is no longer busy.
   if(dropStoppedWake(c,g)){save(c);continue;}
-  const lang=ownerLanguage(c.owner);
-  try{send(c,(r.apiError?ERROR_RESUME_TEXT:LIMIT_RESUME_TEXT)[lang],(r.apiError?'error-resume-':'limit-resume-')+g.sessionId.slice(0,8)+'-'+r.at,[],{limitResume:true,...(r.apiError?{apiError:r.apiError,footnote:AUTO_FOOTNOTE.apiError[lang]}:{footnote:AUTO_FOOTNOTE.limit[lang]})});delete g.limitResume;save(c);}catch{}
+  if(leftSession(c,g,r)){delete g.limitResume;save(c);continue;}
+  if(holdWake(c,g,r,until,now))continue;
+  const lang=ownerLanguage(c.owner),was=g.wakeSent,key=(r.apiError?'error-resume-':'limit-resume-')+g.sessionId.slice(0,8)+'-'+r.at;
+  // Out of the plan, and the record of an earlier one gone, before the message is stored: a service that
+  // goes away right after that has it from one place alone.
+  delete g.limitResume;delete g.wakeSent;
+  try{const sent=send(c,(r.apiError?ERROR_RESUME_TEXT:LIMIT_RESUME_TEXT)[lang],key,[],{limitResume:true,...(r.apiError?{apiError:r.apiError,footnote:AUTO_FOOTNOTE.apiError[lang]}:{footnote:AUTO_FOOTNOTE.limit[lang]})});g.wakeSent={message:sent.id,failedAt:r.failedAt,mark:r.mark,session:r.session,until,...(r.asked?{asked:true}:{})};save(c);}
+  catch{
+   // Not in line after all: planned again, and stored so, since send() stores an agent it finds gone. One
+   // that is in line and only could not be stored stays there alone.
+   if(!c.messages.some(m=>m.requestId===key)){g.limitResume=r;if(was)g.wakeSent=was;}
+   try{save(c);}catch(e){console.error(`resume for ${c.id} not stored: ${e.message}`);}
+  }
  }
 }
 // The wrap-up check: questions to ask after each finished task. A final answer

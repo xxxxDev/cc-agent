@@ -143,8 +143,14 @@ const blank = () => ({
   apiAt: null,
   lastError: false,
   errors: [],
+  asked: 0,
+  askedAt: 0,
   work: null,
-  workStopped: null,
+  workOver: null,
+  chatOver: null,
+  startup: false,
+  cleared: false,
+  leaveAt: 0,
   quotaReset: null,
   compactions: [],
   terminal: terminalTurns.blank(),
@@ -249,23 +255,48 @@ const AGENT_WAKE = /^Another Claude session sent a message:\s*<(agent-message|cr
 // prompt of its own: the turn never opened and the page showed the agent idle while
 // it worked.
 const LIMIT_RESUME = /^Your claude\.ai usage limit has reset\. Continue the task/;
-// Who gave the turn under way: `work` is when a person gave it at the terminal, null for any other,
-// and `workStopped` the last such one that was interrupted: when it was given and when it was
-// stopped, and `asked` whether anything at all was asked after it.
-function prompted(state, record, person) {
+// Who gave the turn under way: `work` is when and where in the file a person gave it at the
+// terminal, or a message of the chat did (its `id`), null for any other; `workOver` and `chatOver`
+// the last such one that is over, interrupted or ended normally (`done`): when and where it was given
+// and ended, and `asked` whether anything at all was asked after it. `asked` and `askedAt` of the
+// state are where and when the last prompt of any kind was given, `startup` whether that was the
+// runner's own start-up instruction, `cleared` whether /clear came after it, `leaveAt` when a command
+// that can open another conversation did (0 for none).
+function prompted(state, record, person, pos) {
   if (record.isSidechain) return;
-  if (state.workStopped) state.workStopped.asked = true;
-  state.work = person ? Date.parse(record.timestamp || '') || 0 : null;
+  const text = typeof record.message?.content === 'string' ? record.message.content.trimStart() : '';
+  const given = Date.parse(record.timestamp || '') || 0, id = person ? null : CHANNEL_OPEN.exec(unpasted(text))?.[1];
+  for (const over of [state.workOver, state.chatOver]) if (over) over.asked = true;
+  state.asked = pos; state.askedAt = given;
+  state.startup = text.startsWith(RUNNER_START);
+  state.cleared = false; state.leaveAt = 0;
+  state.work = person || id ? {given, pos, ...(id ? {id} : {})} : null;
 }
-function trackTurn(state, record) {
+function workEnds(state, record, pos, done) {
+  if (state.work) state[state.work.id ? 'chatOver' : 'workOver'] = {...state.work, at: Date.parse(record.timestamp || '') || 0, end: pos, done, asked: false};
+  state.work = null;
+}
+const CLEARED = /<command-name>\/(clear|reset|new)<\/command-name>/, CAN_LEAVE = /<command-name>\/(resume|continue|branch|fork)<\/command-name>/;
+// What Claude Code writes by itself beside a turn, known by its opening: a reminder, or the caveat
+// before the output of commands run at the terminal.
+const ONLY_A_NOTE = /^(<system-reminder>|Caveat: The messages below were generated)/;
+// True for a record that is known to be only a note or a compaction's, which neither opens a turn nor
+// is work in one; anything not recognised is activity (absorb). `pos` is where the record ends in the
+// file.
+function trackTurn(state, record, pos) {
   // A Stop hook that blocks the end (CC Agent's own reminder, /goal's condition) writes
   // its feedback first and its summary after, and the model goes on: that summary is not
   // the end.
   if (record.type === 'system' && record.subtype === 'stop_hook_summary' && state.stopBlocked) { state.stopBlocked = false; return; }
-  if (record.type === 'system' && TURN_END.has(record.subtype)) { state.work = null; state.turnOpen = false; state.commandPrompt = false; state.stopBlocked = false; if (record.timestamp) state.turnEndedAt = record.timestamp; return; }
+  if (record.type === 'system' && TURN_END.has(record.subtype)) {
+    // The end of a turn that failed is not work done.
+    if (state.lastError) state.work = null; else if (!record.isSidechain) workEnds(state, record, pos, true);
+    state.turnOpen = false; state.commandPrompt = false; state.stopBlocked = false; if (record.timestamp) state.turnEndedAt = record.timestamp; return;
+  }
   // Typed while a turn ran: from it on, the turn is that person's.
-  if (record.type === 'attachment' && terminalTurns.work(record)) { prompted(state, record, true); return; }
-  if (record.type !== 'user' || record.isCompactSummary || record.isVisibleInTranscriptOnly) return;
+  if (record.type === 'attachment' && terminalTurns.work(record)) { prompted(state, record, true, pos); return; }
+  if (record.type !== 'user') return;
+  if (record.isCompactSummary || record.isVisibleInTranscriptOnly) return !!record.isCompactSummary;
   const content = record.message?.content;
   if (typeof content === 'string') {
     const text = content.trimStart();
@@ -274,8 +305,8 @@ function trackTurn(state, record) {
     // prompt it expands to as a meta note. That note is the turn's start.
     // /goal prints its own output ("Goal set: …") before its prompt, so output alone does
     // not end the wait.
-    if (NOT_A_PROMPT.test(text)) { if (/^<command-(name|message)>/.test(text) && !/<command-name>\/compact</.test(text)) state.commandPrompt = Date.parse(record.timestamp || '') || Date.now(); return; }
-    if (COMPACT_COMMAND.test(text)) return;
+    if (NOT_A_PROMPT.test(text)) { if (CLEARED.test(text)) state.cleared = true; if (CAN_LEAVE.test(text)) state.leaveAt = Date.parse(record.timestamp || '') || Date.now(); if (/^<command-(name|message)>/.test(text) && !/<command-name>\/compact</.test(text)) state.commandPrompt = Date.parse(record.timestamp || '') || Date.now(); return; }
+    if (COMPACT_COMMAND.test(text)) return true;
     // A Stop hook that blocks the end sends its feedback as a meta note and the model goes
     // on with the same turn: open again. Checked before
     // the command's prompt, so a local command typed mid-turn cannot hide it.
@@ -283,10 +314,10 @@ function trackTurn(state, record) {
     const fromCommand = state.commandPrompt; state.commandPrompt = false;
     // Only the note written with the command: a local one (/model) writes none, and a meta
     // note much later is not its prompt.
-    if (record.isMeta && fromCommand && !NOT_COMMAND_PROMPT.test(text) && (Date.parse(record.timestamp || '') || Date.now()) - fromCommand < COMMAND_PROMPT_MS) { prompted(state, record, terminalTurns.work(record, true) && !LIMIT_RESUME.test(text)); state.turnOpen = true; state.stopBlocked = false; state.turnSince = record.timestamp || null; state.note = null; return; }
+    if (record.isMeta && fromCommand && !NOT_COMMAND_PROMPT.test(text) && (Date.parse(record.timestamp || '') || Date.now()) - fromCommand < COMMAND_PROMPT_MS) { prompted(state, record, terminalTurns.work(record, true) && !LIMIT_RESUME.test(text), pos); state.turnOpen = true; state.stopBlocked = false; state.turnSince = record.timestamp || null; state.note = null; return; }
     // Claude Code's own notes are meta; so are channel messages, which are prompts.
-    if (record.isMeta && !text.startsWith('<channel ') && !AGENT_WAKE.test(text) && !LIMIT_RESUME.test(text)) return;
-    prompted(state, record, terminalTurns.work(record));
+    if (record.isMeta && !text.startsWith('<channel ') && !AGENT_WAKE.test(text) && !LIMIT_RESUME.test(text)) return ONLY_A_NOTE.test(text);
+    prompted(state, record, terminalTurns.work(record), pos);
     state.turnOpen = true; state.stopBlocked = false;
     // How long the turn has run, as Claude Code's own timer counts it, and what it
     // has said in it so far, both from its start.
@@ -296,11 +327,13 @@ function trackTurn(state, record) {
     // A skill's prompt comes as content blocks, not a string (a skill typed in the
     // terminal).
     const fromCommand = state.commandPrompt; state.commandPrompt = false;
-    if (!NOT_COMMAND_PROMPT.test(content[0].text) && (Date.parse(record.timestamp || '') || Date.now()) - fromCommand < COMMAND_PROMPT_MS) { prompted(state, record, terminalTurns.work(record, true)); state.turnOpen = true; state.stopBlocked = false; state.turnSince = record.timestamp || null; state.note = null; }
+    if (!NOT_COMMAND_PROMPT.test(content[0].text) && (Date.parse(record.timestamp || '') || Date.now()) - fromCommand < COMMAND_PROMPT_MS) { prompted(state, record, terminalTurns.work(record, true), pos); state.turnOpen = true; state.stopBlocked = false; state.turnSince = record.timestamp || null; state.note = null; }
+    else return ONLY_A_NOTE.test(content[0].text.trimStart());
   } else if (Array.isArray(content) && content.some(b => b?.type === 'text' && typeof b.text === 'string' && b.text.startsWith(INTERRUPTED))) {
     state.turnOpen = false; state.stopBlocked = false;
-    if (!record.isSidechain) { if (state.work) state.workStopped = {given: state.work, at: Date.parse(record.timestamp || '') || 0, asked: false}; state.work = null; }
-  } else if (Array.isArray(content) && terminalTurns.work(record)) prompted(state, record, true);  // typed with a picture
+    if (!record.isSidechain) workEnds(state, record, pos, false);
+  } else if (Array.isArray(content) && record.isMeta && content.length && content.every(b => b?.type === 'text' && typeof b.text === 'string' && ONLY_A_NOTE.test(b.text.trimStart()))) return true;
+  else if (Array.isArray(content) && terminalTurns.work(record)) prompted(state, record, true, pos);  // typed with a picture
 }
 // Nor does one that ended without end-of-turn records: Claude Code may write none when a
 // turn ends on an API error, nor when its process is replaced, and the page then showed
@@ -308,11 +341,16 @@ function trackTurn(state, record) {
 // StopFailure hook and from its own launch. Claude Code does not wait for that hook, so a
 // new prompt may be written before it arrives: the failure counts only while the error is
 // still the last thing written. A tool still running keeps its turn through a failure, not
-// through a new process.
+// through a new process. An error with a later time than the hook's arrival is still its own when the
+// turn it ended was asked for before the hook ran (turnFailedMark, below).
 function overUnrecorded(state, run) {
   const at = Date.parse(state.lastAt || 0);
-  return at <= (run?.launchedAt || 0) || (state.lastError && state.running.size === 0 && at <= (run?.turnFailedAt || 0));
+  return at <= (run?.launchedAt || 0) || (state.lastError && state.running.size === 0
+    && (at <= (run?.turnFailedAt || 0) || !!state.asked && placed(state, run?.turnFailedMark) && state.asked <= run.turnFailedMark));
 }
+// Whether a place in the file, taken as its size when a hook ran, says anything about what was read
+// of it: not when the file is shorter now, so another one.
+const placed = (state, mark) => Number.isInteger(mark) && mark > 0 && mark <= state.offset;
 function inTurn(state, now = Date.now(), run = null) {
   const active = Math.max(Date.parse(state.lastAt || 0) || 0, Date.parse(state.apiAt || 0) || 0);
   return !!state.turnOpen && !overUnrecorded(state, run) && (state.running.size > 0 || now - active < TURN_QUIET_MS);
@@ -374,12 +412,12 @@ function trackTyped(state, record) {
   if (Number.isFinite(at) && at > state.typed[m[1]]) state.typed[m[1]] = at;
 }
 
-function absorb(state, record) {
+function absorb(state, record, pos = 0) {
   // A usage limit that stopped the session records when it resets (quotaLimits,
   // Claude Code 2.1.286), for CC Agent to wake the agent then.
   if (record.type === 'assistant' && record.isApiErrorMessage === true && record.quotaLimits?.status === 'rejected'
       && Number.isFinite(record.quotaLimits.resetsAt)) {
-    state.quotaReset = {at: record.quotaLimits.resetsAt * 1000, seen: Date.parse(record.timestamp) || null};
+    state.quotaReset = {at: record.quotaLimits.resetsAt * 1000, seen: Date.parse(record.timestamp) || null, pos, asked: state.asked};
   }
   // Where Claude Code compacted the conversation, with what it measured: the page marks the point in the chat.
   if (record.type === 'system' && record.subtype === 'compact_boundary') {
@@ -388,7 +426,7 @@ function absorb(state, record) {
     if (state.compactions.length > 100) state.compactions.shift();
   }
   trackBackground(state, record);
-  trackTurn(state, record);
+  const note = trackTurn(state, record, pos);
   trackSkills(state, record);
   trackQueue(state, record);
   trackRelays(state, record);
@@ -406,11 +444,14 @@ function absorb(state, record) {
   // the model at work, so they do not bring back a turn that ended on a usage limit. A command
   // that hands Claude a prompt opens its turn with that prompt.
   if (record.type === 'user' && typeof message.content === 'string' && NOT_A_PROMPT.test(message.content.trimStart())) return;
+  // Nor are Claude Code's own notes (a caveat, a reminder) and a compaction's summary.
+  if (note && state.lastError) return;
   // A prompt is activity too: a turn that has only just opened is in it.
   later(state, 'lastAt', record.timestamp);
   state.lastError = record.type === 'assistant' && record.isApiErrorMessage === true;
-  // The last API errors' times, to tell how old a failure is (workStopped below).
-  if (state.lastError && !record.isSidechain && Date.parse(record.timestamp || '') > 0) state.errors = [...state.errors, Date.parse(record.timestamp)].slice(-50);
+  // The last API errors, when and where, and where their turn was asked for, to tell how old a
+  // failure is (workStopped below).
+  if (state.lastError && !record.isSidechain && Date.parse(record.timestamp || '') > 0) state.errors = [...state.errors, {at: Date.parse(record.timestamp), pos, asked: state.asked}].slice(-50);
   // A new prompt starts a new turn, whoever sent it: an agent resumed from a
   // terminal or a channel plugin's session would otherwise report the whole
   // session's tools as "this turn".
@@ -546,7 +587,7 @@ function splitLines(p, bytes, each) {
     if (p.skipping || p.length + nl - start > LONG_LINE) p.skipping = false;
     else {
       const line = p.length ? Buffer.concat([...p.chunks, bytes.subarray(start, nl)]).toString('utf8') : bytes.toString('utf8', start, nl);
-      if (line) each(line);
+      if (line) each(line, nl + 1);
     }
     p.chunks = []; p.length = 0;
     start = nl + 1;
@@ -555,10 +596,10 @@ function splitLines(p, bytes, each) {
 function absorbSlice(state, bytes) {
   const at = state.offset;
   state.offset += bytes.length;
-  splitLines(state.pending, bytes, (line) => {
+  splitLines(state.pending, bytes, (line, end) => {
     let record;
     try { record = JSON.parse(line); } catch { return; }
-    absorb(state, record);
+    absorb(state, record, at + end);
   });
 }
 function read(file) {
@@ -839,7 +880,8 @@ function sessionFileExists(stateRoot, conversation) {
   if (located.get(run.sessionId) && !located.get(run.sessionId).file) located.delete(run.sessionId);
   return !!locate(path.join(stateRoot, 'workspaces', conversation.id, 'g' + run.number), run.sessionId);
 }
-function transcriptMark(stateRoot, conversation) {
+// `at`: a mark for an earlier place in the same file, such as its size when a hook ran.
+function transcriptMark(stateRoot, conversation, at = null) {
   const run = (conversation?.runs || []).at(-1);
   if (conversation?.mode !== 'claude' || !run) return null;
   const file = locateNow(path.join(stateRoot, 'workspaces', conversation.id, 'g' + run.number), run.sessionId);
@@ -847,7 +889,15 @@ function transcriptMark(stateRoot, conversation) {
   // Its inode too: Claude Code can rewrite a transcript in place (its local clean-up), and an offset
   // into the old file says nothing about the new one.
   // And the last bytes before the mark, so a rewrite that keeps the inode is caught as well.
-  try { const st = fs.statSync(file); return {session: run.sessionId, at: st.size, ino: st.ino, tail: tailHash(file, st.size), t: Date.now()}; } catch { return null; }
+  try { const st = fs.statSync(file), size = at ?? st.size; return size > st.size ? null : {session: run.sessionId, at: size, ino: st.ino, tail: tailHash(file, size), t: Date.now()}; } catch { return null; }
+}
+// Whether a mark still says where in the current transcript it was taken: the same file, not
+// rewritten since, in place or anew.
+function markHolds(stateRoot, conversation, mark) {
+  const run = (conversation?.runs || []).at(-1);
+  if (!mark || !run || mark.session !== run.sessionId) return false;
+  const file = locateNow(path.join(stateRoot, 'workspaces', conversation.id, 'g' + run.number), run.sessionId);
+  try { const st = fs.statSync(file); return st.ino === mark.ino && mark.at <= st.size && tailHash(file, mark.at) === mark.tail; } catch { return false; }
 }
 // Which handed-over messages certainly never reached Claude (a
 // restart left one that never reached Claude marked interrupted). Each is {id, mark} with the
@@ -1348,33 +1398,125 @@ function currentRun(stateRoot, conversation) {
   const file = fs.existsSync(own) ? own : located.get(run.sessionId)?.file || null;
   const state = file ? readCurrent(file) : null;
   if (state === LATER) return LATER;
-  return state ? {run, state} : null;
+  return state ? {run, state, file, own: file === own} : null;
 }
 // Nothing while the transcript is still being read: the mirror takes them next time.
 function terminalEvents(stateRoot, conversation) {
   const r = currentRun(stateRoot, conversation);
   return r && r !== LATER ? {generation: r.run.number, events: r.state.terminal.events} : null;
 }
-// Whether a person took the agent over at its terminal after a turn that failed, and then
-// interrupted that work: 'yes', 'maybe' or null. `failedAt` is when the failure's StopFailure hook
-// reached CC Agent. Told by what Claude Code wrote: a prompt given after the failure, and the
-// interruption that ended it. An Escape that only closed a menu writes neither, and an interruption
-// of earlier work, or of the failed work itself, is not one.
-// Work given after the hook is 'yes'. The hook can also come after that work was written, or after
-// it was stopped: the work is then later than the last error up to the hook. That looks the same as
+// A failure is known by {at, mark}: when its StopFailure hook reached CC Agent, and how long the
+// transcript was as that hook ran (channel/hook.mjs), when known. The hook runs as the turn fails, but
+// may be late, and the turn's own records can come later still. So the mark is the better bound on
+// what came before the failure: a record past it was written after.
+// Whether an error's record can be that failure's own: one of before the hook came, however late it
+// and its prompt were written, or one written before the hook ran or in the very turn it ran in.
+const ownError = (state, failure, e) => e.at <= failure.at || placed(state, failure.mark) && (e.pos <= failure.mark || !!e.asked && e.asked <= failure.mark);
+// Whether a person took the agent over after a turn that failed, and that is over: 'yes', 'maybe',
+// 'unsure' or null. Three things do: work given at the terminal, a message of the chat (`taken` says
+// which ids are one), each interrupted or finished, and a stop pressed in the chat (`stopped`:
+// {at, pos}, pos when known), which leaves no record when the turn had already failed. Told by what
+// Claude Code wrote: a prompt given after the failure, and what ended it. An Escape that only closed a
+// menu writes neither, and the end of earlier work, or of the failed work itself, is not one.
+// What came after the hook is 'yes'. The hook can also come after that work was written, or after
+// it was over: the work is then later than the last error up to the hook. That looks the same as
 // a newer turn's failure whose own records are not written yet, so it is 'maybe': once they are,
-// their error is later than the work, and the answer is null. When the hooks of other failures came
-// says nothing here: two can be late, each past the next prompt. `handedAt` is given once there is no
-// more waiting: a message handed over since the interruption, with nothing asked after it in the
-// transcript, is the turn that failed, whose records never came.
+// their error is later than the work, and the answer is null. `handedAt` is given (0 for none) once
+// the first wait for them is over: a message handed over since the work's end, with nothing asked
+// after it in the transcript, is the turn that failed, whose records never came. And when a turn after
+// the work or the stop may be the one that failed, it is then 'unsure': the failure can be shown,
+// but no earlier limit's reset taken for its own.
 // Null while the transcript is still being read.
-function workStopped(stateRoot, conversation, failedAt, handedAt = 0) {
-  const r = currentRun(stateRoot, conversation), stopped = r && r !== LATER ? r.state.workStopped : null;
-  if (!stopped || !(failedAt > 0)) return null;
-  if (stopped.given > failedAt) return 'yes';
-  const errors = r.state.errors.filter(e => e <= failedAt);
-  if (!errors.length || stopped.given <= Math.max(...errors)) return null;
-  return handedAt >= stopped.at && !stopped.asked ? null : 'maybe';
+const HOW_OLD = [null, 'maybe', 'unsure', 'yes'];
+function workStopped(stateRoot, conversation, failure, {handedAt = null, stopped = null, taken = () => false} = {}) {
+  const r = currentRun(stateRoot, conversation), state = r && r !== LATER ? r.state : null;
+  if (!state || !(failure.at > 0)) return null;
+  const last = Math.max(0, ...state.errors.filter(e => ownError(state, failure, e)).map(e => e.at)), marked = placed(state, failure.mark);
+  const old = over => {
+    if (!over) return null;
+    if (over.given > failure.at || marked && over.pos > failure.mark) return 'yes';
+    // Under way as the hook ran, and finished since: it is not what failed.
+    if (marked && over.done && over.end > failure.mark) return 'yes';
+    // With no error to tell by, a stop still holds.
+    if (last ? over.given <= last : !over.stop) return null;
+    if (handedAt === null) return 'maybe';
+    if (handedAt >= over.at && !over.asked) return null;
+    return over.stop ? (over.asked ? 'unsure' : 'maybe') : over.done && (over.asked || marked) ? 'unsure' : 'maybe';
+  };
+  const all = [old(state.workOver), old(state.chatOver && taken(state.chatOver.id) ? state.chatOver : null),
+    old(stopped && {given: stopped.at, at: stopped.at, pos: stopped.pos ?? 0, end: 0, done: false, asked: state.askedAt > stopped.at, stop: true})];
+  return HOW_OLD[Math.max(...all.map(x => HOW_OLD.indexOf(x)))];
+}
+// Whether a turn asked for past `mark` ended on an error in the time after `after` and up to `until`.
+function failedBetween(stateRoot, conversation, {mark, after, until}) {
+  const r = currentRun(stateRoot, conversation), state = r && r !== LATER ? r.state : null;
+  return !!state && placed(state, mark) && state.errors.some(e => e.asked > mark && e.at > after && e.at <= until);
+}
+// Whether anything was asked in the transcript after that time.
+function askedSince(stateRoot, conversation, at) {
+  const r = currentRun(stateRoot, conversation);
+  return !!r && r !== LATER && r.state.askedAt > at;
+}
+// Whether the turn under way, or the last one, is the runner's own start-up turn.
+function inStartup(stateRoot, conversation) {
+  const r = currentRun(stateRoot, conversation);
+  return !!r && r !== LATER && r.state.startup;
+}
+// Whether the terminal has gone on in another conversation since that failure: /clear was the last
+// thing in this one, or a session file beside it in the agent's own folder holds words typed there,
+// or the command that led there, since. A `claude -p` the agent runs writes one there too, with
+// nothing typed. Not looked for where the session lives in another project's folder, whose other
+// sessions are someone's own. More than can be read counts as gone on. `back`: when Claude Code said
+// this conversation was opened again (agentStore terminalAt): the commands that led about before then
+// do not count, words typed there still do.
+const LEFT = /^<command-(name|message)>[\s\S]*<command-name>\/(clear|reset|new|resume|branch|fork)<\/command-name>|^<command-name>\/(clear|reset|new|resume|branch|fork)<\/command-name>/;
+// Asked again at every poll while a wake is held, so what a file said is kept for as long as its size
+// and time stay the same.
+const typedBeside = new Map(); // conversation id → {since, back, files: Map(file → {size, mtime, typed})}
+function movedOn(stateRoot, conversation, failure, back = 0) {
+  const r = currentRun(stateRoot, conversation);
+  if (!r || r === LATER) return false;
+  if (r.state.cleared) return true;
+  if (!r.own || !(failure.at > 0)) return false;
+  const since = Math.max(0, ...r.state.errors.filter(e => ownError(r.state, failure, e)).map(e => e.at)) || failure.at, dir = path.dirname(r.file);
+  const kept = typedBeside.get(conversation.id), known = kept?.since === since && kept.back === back ? kept.files : new Map(), files = new Map();
+  typedBeside.set(conversation.id, {since, back, files});
+  try {
+    for (const name of fs.readdirSync(dir)) {
+      const file = path.join(dir, name);
+      if (!name.endsWith('.jsonl') || file === r.file) continue;
+      const st = fs.statSync(file);
+      if (st.mtimeMs < since) continue;
+      const was = known.get(file), same = was?.size === st.size && was.mtime === st.mtimeMs;
+      const typed = same ? was.typed : typedIn(file, st.size, since, back);
+      files.set(file, {size: st.size, mtime: st.mtimeMs, typed});
+      if (typed) return true;
+    }
+  } catch { return true; }
+  return false;
+}
+function typedIn(file, size, since, back) {
+  const part = tailSince(file, size, since, UNRECEIVED_MAX);
+  if (part === null) return true;
+  for (const line of part.split('\n')) {
+    if (!line.includes('"user"')) continue;
+    let record; try { record = JSON.parse(line); } catch { continue; }
+    if (record?.type !== 'user' || record.isSidechain || !(Date.parse(record.timestamp || '') >= since)) continue;
+    if (typeof record.message?.content === 'string' && LEFT.test(record.message.content.trimStart()) && !(Date.parse(record.timestamp) <= back)) return true;
+    if (record.origin?.kind === 'human' && ['typed', 'queued'].includes(record.promptSource) && terminalTurns.work(record)) return true;
+  }
+  return false;
+}
+// When a command that can open another conversation (/resume) was last run here with nothing asked in
+// this one since; 0 for none. It does not say one was opened: its list may have been closed.
+function mayHaveLeft(stateRoot, conversation) {
+  const r = currentRun(stateRoot, conversation);
+  return r && r !== LATER ? r.state.leaveAt : 0;
+}
+// Whether the last usage limit recorded is that failure's own (quotaReset).
+function resetIsOwn(stateRoot, conversation, failure) {
+  const r = currentRun(stateRoot, conversation), reset = r && r !== LATER ? r.state.quotaReset : null;
+  return !!reset && ownError(r.state, failure, {...reset, at: reset.seen || Infinity});
 }
 // When the current run's terminal last ran /model and /effort (ms; 0 for never); null
 // while its transcript is still being read.
@@ -1630,4 +1772,4 @@ function sentToAgentsSince(stateRoot, conversation, mark) {
   return {to: [...new Set(to)], mark: now};
 }
 
-module.exports = {sentToAgentsSince, sessionFileExists, transcriptMark, unreceived, terminalEvents, workStopped, typedSettings, turnEndedSince, workedSince, subagents, lastCompaction, usage, progress, currentWork, quotaReset, waiting, skills, connectors, relays, segment, history, messageCost, priceOf, PRICES, WEB_SEARCH_USD};
+module.exports = {sentToAgentsSince, sessionFileExists, transcriptMark, markHolds, unreceived, terminalEvents, workStopped, failedBetween, askedSince, inStartup, movedOn, mayHaveLeft, resetIsOwn, typedSettings, turnEndedSince, workedSince, subagents, lastCompaction, usage, progress, currentWork, quotaReset, waiting, skills, connectors, relays, segment, history, messageCost, priceOf, PRICES, WEB_SEARCH_USD};

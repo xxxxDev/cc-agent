@@ -94,4 +94,17 @@ function planLimits({dir, launchedAt, now = Date.now()} = {}) {
   return fiveHour || sevenDay ? {...(fiveHour ? {fiveHour} : {}), ...(sevenDay ? {sevenDay} : {})} : null;
 }
 
-module.exports = {view, planLimits, FILE_MAX, SUBAGENT_FRESH_MS};
+// Which conversation the agent's terminal is in, as Claude Code last told channel/hook.mjs since the
+// launch of that id: when each thing was last said, `order` to compare them by and `at` by the clock
+// (0 for never).
+const SAID = /^(start|own|left|resume|clear|other)\.(\d{1,16})\.(\d{13})\.\d+$/;
+function terminalSaid(dir, launchId) {
+  const said = Object.fromEntries(['start', 'own', 'left', 'resume', 'clear', 'other'].map(word => [word, {order: 0, at: 0}]));
+  let names = []; try { names = fs.readdirSync(path.join(dir, 'said', String(launchId || 'none'))); } catch {}
+  for (const name of names) { const m = SAID.exec(name); if (m && Number(m[2]) > said[m[1]].order) said[m[1]] = {order: Number(m[2]), at: Number(m[3])}; }
+  return said;
+}
+// Before a launch: what earlier ones said is not read again (each has a folder of its own).
+const forgetSaid = dir => { try { fs.rmSync(path.join(dir, 'said'), {recursive: true, force: true}); } catch {} };
+
+module.exports = {view, planLimits, terminalSaid, forgetSaid, FILE_MAX, SUBAGENT_FRESH_MS};
