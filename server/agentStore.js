@@ -990,8 +990,9 @@ function takeDown(c){
  }
  return [...back];
 }
+// In line again, in the generation there is now: after a handoff that is where it is answered.
 function putBack(c,back){
- let n=0;for(const m of c.messages)if(back.includes(m.id)&&m.delivery==='interrupted'){m.delivery='queued';n++;}
+ let n=0;for(const m of c.messages)if(back.includes(m.id)&&m.delivery==='interrupted'){m.delivery='queued';m.generation=c.generation;n++;}
  if(n)save(c);
  return n;
 }
