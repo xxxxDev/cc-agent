@@ -50,13 +50,18 @@ const LONG_PROMPT = {'claude-haiku-5-5': [100000, 5]};
 // Server-side web search is billed per request, not per token.
 const WEB_SEARCH_USD = 0.01;
 
+// The model a name is priced as: claude-opus-5[1m] is claude-opus-5, and a dated name is its
+// model's (claude-haiku-4-5-20251001). Any other name is another model (claude-opus-5-7 is not
+// Opus 5, nor claude-haiku-5-5-preview Haiku 5.5), with a price and long-prompt rate of its own.
+function pricedAs(model) {
+  const bare = String(model).replace(/\[[^\]]*\]$/, '');
+  return Object.hasOwn(PRICES, bare) ? bare : bare.replace(/-\d{8}$/, '');
+}
 function priceOf(model) {
   if (!model) return null;
-  const bare = String(model).replace(/\[[^\]]*\]$/, ''); // claude-opus-5[1m] is priced as claude-opus-5
-  if (PRICES[bare]) return PRICES[bare];
-  // A dated name is its model's: claude-haiku-4-5-20251001. Any other name is another model
-  // (claude-opus-5-7 is not Opus 5), priced as Claude Code itself does, or not at all.
-  return PRICES[bare.replace(/-\d{8}$/, '')] || claudeModels.price(bare);
+  const name = pricedAs(model);
+  // One not in the table is priced as Claude Code itself does, or not at all.
+  return Object.hasOwn(PRICES, name) ? PRICES[name] : claudeModels.price(String(model).replace(/\[[^\]]*\]$/, ''));
 }
 
 function messageCost(usage, model, serviceTier) {
@@ -70,7 +75,7 @@ function messageCost(usage, model, serviceTier) {
   const rest = Math.max(0, (usage.cache_creation_input_tokens || 0) - hour - short);
   const searches = usage.server_tool_use?.web_search_requests || 0;
   const prompt = (usage.input_tokens || 0) + (usage.cache_read_input_tokens || 0) + hour + short + rest;
-  const [above, times] = LONG_PROMPT[Object.keys(LONG_PROMPT).find(name => String(model).startsWith(name))] || [Infinity, 1];
+  const [above, times] = LONG_PROMPT[pricedAs(model)] || [Infinity, 1];
   return ((usage.input_tokens || 0) * input
     + (usage.output_tokens || 0) * output
     + (usage.cache_read_input_tokens || 0) * cacheRead

@@ -1357,6 +1357,8 @@ const english = {
 "角色已保存，但有 Agent 沒有停下來。再保存一次會重試，或手動停止它們。":"The role is saved, but some agents did not stop. Saving again tries once more, or stop them by hand:",
 "最多只能開放你的角色允許的：":"At most what your role allows: ",
 "這超出你的角色允許的範圍。":"This is more than your role allows.",
+"你的角色目前沒有可用的 Opus 模型，請改選其他模型，或聯絡管理員。":"Your role has no Opus model it can use right now. Choose another model or ask an admin.",
+"你的角色目前沒有可用的 Sonnet 模型，請改選其他模型，或聯絡管理員。":"Your role has no Sonnet model it can use right now. Choose another model or ask an admin.",
 "這個帳號的角色不能使用 Agent。":"This account's role cannot use agents.",
 "Agent 由管理員建立。":"Agents are made by an admin.",
 "Agent 設定由管理員調整。":"An admin changes this agent's settings.",

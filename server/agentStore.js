@@ -95,11 +95,13 @@ function saveSoon(c){
 process.on('exit',()=>{for(const [owner,t] of savesSoon){clearTimeout(t);try{save(owner);}catch{}}savesSoon.clear();});
 function saveSettings() { writeJson(settingsFile, state.agentSettings || {}); }
 // An agent stored on a model Claude Code has moved past is moved to its successor
-// once, at start, so its stored profile says what it runs (agentProfile.successor;
-// Opus 5 to Opus 5.5).
+// once, at start, so its stored profile says what it runs (agentProfile.successorFor; Opus 5
+// to Opus 5.6, or what the account, and the role of a member who made it, has of the same
+// family). With none, or while the role cannot be read, it stays as stored, to be moved at a
+// later start. The launcher (scripts/start.mjs) has read the accounts before this file loads.
 {
  const moved=new Set();
- for(const c of state.conversations){const next=agentProfile.successor(c.model);if(c.model&&next!==c.model){c.model=next;c.profileVersion=(c.profileVersion||0)+1;moved.add(c.owner);}
+ for(const c of state.conversations){const next=agentProfile.successorFor(c);if(c.model&&next!==c.model){c.model=next;c.profileVersion=(c.profileVersion||0)+1;moved.add(c.owner);}
   // A name stored with a line break (an untitled agent took its first message whole) becomes one line.
   const title=agentProfile.oneLine(c.title);if(title!==(c.title||'')){c.title=title||'新的對話';moved.add(c.owner);}}
  // Not written (a full disk, say): what is in memory holds, and the next save writes it.

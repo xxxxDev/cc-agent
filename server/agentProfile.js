@@ -18,17 +18,39 @@ const EFFORTS=['medium','high'];
 const ADMIN_EFFORTS=['low','medium','high','xhigh','max'];
 const allowed=(role,member,admin)=>role==='admin'?admin:member;
 // A model Claude Code has moved past runs on its successor: an agent on Opus 5 is on
-// Opus 5.5, however it comes back: stored, restored
+// Opus 5.6, however it comes back: stored, restored
 // from the deleted list, provisioned from a template or brought in by an import.
-// Sonnet 5 went the same way for Sonnet 5.5. Since the 5.6s both go to those; an agent on a
-// 5.5 stays on it.
+// Sonnet 5 goes to Sonnet 5.6 the same way; an agent on a 5.5 stays on it. Where the account
+// no longer has the 5.6, it is the first of the same family that the account has, its menu's
+// before what left it (within: a further limit on that, such as a role's models; null when none
+// of the family is left). A stored one with none stays as it is, never on another family.
 const SUCCESSORS={'claude-opus-5':'claude-opus-5-6','claude-sonnet-5':'claude-sonnet-5-6'};
-const successor=model=>SUCCESSORS[model]||model;
-function profile(c={}){return {title:c.title||'',description:c.description||'',memory:c.memory||'',model:successor(c.model)||claudeModels.sonnet(),effort:c.effort||'high',access:agentAccess.of(c)};}
+function within(model,may=()=>true){
+ if(typeof model!=='string'||!Object.hasOwn(SUCCESSORS,model))return model;
+ const family=model.slice(0,model.lastIndexOf('-')+1),open=claudeModels.accepted(true).filter(m=>m.startsWith(family)&&may(m));
+ return open.includes(SUCCESSORS[model])?SUCCESSORS[model]:open[0]||null;
+}
+const successor=model=>within(model)||model;
+// The models a role lists, as ones that can be run now; null where it sets none.
+const roleModels=limits=>limits?.models?.map(successor)||null;
+// The same for a stored agent. One its member made (selfMade) goes within their role's models,
+// read now, and keeps its own while they cannot be read, the account is not there, or none of
+// the family is among them. Any other is an admin's, a template's too: not held to the role.
+function successorFor(c){
+ if(!c.selfMade||!Object.hasOwn(SUCCESSORS,c.model))return successor(c.model);
+ try{
+  if(!require('./stores').usersDB.getAllData().some(u=>u._id===c.owner))return c.model;
+  const own=roleModels(require('./services/roles').forAccount(c.owner));
+  return within(c.model,m=>!own||own.includes(m))||c.model;
+ }catch{return c.model;}
+}
+const NONE_LEFT={'claude-opus-5':'你的角色目前沒有可用的 Opus 模型，請改選其他模型，或聯絡管理員。','claude-sonnet-5':'你的角色目前沒有可用的 Sonnet 模型，請改選其他模型，或聯絡管理員。'};
+function profile(c={}){return {title:c.title||'',description:c.description||'',memory:c.memory||'',model:successorFor(c)||claudeModels.sonnet(),effort:c.effort||'high',access:agentAccess.of(c)};}
 // Model ids are data passed to native Claude, never a provider or launch command.
 const isClaude=model=>typeof model==='string'&&/^claude-[a-z0-9][a-z0-9.-]{0,80}$/.test(model);
-// What an agent runs when its saved model is not a Claude model: the newest Opus.
-function fit(model){return isClaude(model)?successor(model):claudeModels.opus();}
+// What an agent runs when its saved model is not a Claude model: the newest Opus. Given
+// profile()'s model, which is a superseded one only where it is to stay.
+function fit(model){return isClaude(model)?model:claudeModels.opus();}
 // An agent's name is one line: it goes into notes to agents, lists and logs, where a line
 // break could start a line of its own. Every place that sets one asks titleOf; oneLine is for a
 // name taken from a message, or stored before this was checked.
@@ -46,8 +68,12 @@ function titleOf(value){
 function validate(input={},base={},callerRole,limits=null){
  if(!input||typeof input!=='object'||Array.isArray(input))throw Object.assign(new Error('Profile must be an object'),{status:400});
  if(Object.hasOwn(input,'launchCommand'))throw Object.assign(new Error('Agents start with native claude; launchCommand is not supported'),{status:400});
- const p={...profile(base),...Object.fromEntries(Object.entries(input).filter(([k])=>['title','description','memory','model','effort'].includes(k)))};
- p.model=input.model===undefined?fit(p.model):successor(p.model);
+ const was=profile(base),p={...was,...Object.fromEntries(Object.entries(input).filter(([k])=>['title','description','memory','model','effort'].includes(k)))};
+ // The setting already on the agent always stays selectable, so an admin-only
+ // choice does not trap its owner: a demoted admin can still rename or edit the
+ // memory of an agent they made, they simply cannot pick that model again.
+ const models=(callerRole!=='admin'&&roleModels(limits)||claudeModels.accepted(callerRole==='admin')).concat(isClaude(base.model)?[was.model]:[]);
+ p.model=input.model===undefined?fit(p.model):within(input.model,m=>models.includes(m))||(input.model===base.model?was.model:null);
  // What an agent can reach is an admin's to set, or its maker's within their role's limit.
  // A member's client sends the profile back whole, so an unchanged scope is fine; a
  // different one is refused.
@@ -65,13 +91,10 @@ function validate(input={},base={},callerRole,limits=null){
  }
  p.title=titleOf(p.title);
  for(const [key,max] of [['description',4000],['memory',20000]]){if(typeof p[key]!=='string'||p[key].length>max)throw Object.assign(new Error(`${key}: maximum ${max} characters`),{status:400});}
- // The setting already on the agent always stays selectable, so an admin-only
- // choice does not trap its owner: a demoted admin can still rename or edit the
- // memory of an agent they made, they simply cannot pick that model again.
- const models=(callerRole!=='admin'&&limits?.models?.map(successor)||claudeModels.accepted(callerRole==='admin')).concat(isClaude(base.model)?[successor(base.model)]:[]);
+ if(p.model===null&&Object.hasOwn(NONE_LEFT,input.model))throw Object.assign(new Error(NONE_LEFT[input.model]),{status:400,code:'MODEL_UNAVAILABLE'});
  const efforts=allowed(callerRole,EFFORTS,ADMIN_EFFORTS).concat(base.effort?[base.effort]:[]);
  if(!models.includes(p.model)||!efforts.includes(p.effort))throw Object.assign(new Error('Invalid model or effort'),{status:400});
  return p;
 }
-module.exports={profile,validate,titleOf,oneLine,successor,fit,EFFORTS,ADMIN_EFFORTS,
+module.exports={profile,validate,titleOf,oneLine,successorFor,fit,EFFORTS,ADMIN_EFFORTS,
  get MODELS(){return claudeModels.current().member;},get ADMIN_MODELS(){return claudeModels.current().admin;},get KEPT_MODELS(){return claudeModels.current().kept;},get DEFAULT_MODEL(){return claudeModels.sonnet();}};

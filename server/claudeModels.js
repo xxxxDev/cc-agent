@@ -2,7 +2,9 @@
 // keeps that list, served for the signed-in account, in ~/.claude/cache/model-catalog, and
 // renews it as it runs, so a new model shows here without a CC Agent update. The file is
 // Claude Code's own and may change shape: whatever cannot be read, or does not look right,
-// leaves the built-in list. Nothing here throws or writes.
+// leaves the built-in list, and so does having only another organization's list. With no
+// organization known, a list is used when it is the only one there. Nothing here throws or
+// writes.
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -15,23 +17,27 @@ const ID = /^claude-[a-z0-9][a-z0-9.-]{0,60}$/;
 // What a member may choose; any other family (Fable, or one not known yet) is an admin's.
 const MEMBER = /^claude-(opus|sonnet|haiku)-/;
 const REREAD_MS = 30_000, TOO_OLD_MS = 30 * 86_400_000, MAX_BYTES = 8 * 1024 * 1024;
+// Claude Code's config file holds a record of every project and does grow large.
+const MAX_CONFIG_BYTES = 128 * 1024 * 1024;
 
 const home = () => process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
 const configFile = () => process.env.CLAUDE_CONFIG_DIR ? path.join(home(), '.claude.json') : path.join(os.homedir(), '.claude.json');
-function json(file) {
-  try { return fs.statSync(file).size > MAX_BYTES ? null : JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
+function json(file, most = MAX_BYTES) {
+  try { return fs.statSync(file).size > most ? null : JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
 }
 
 function read(now) {
-  const config = json(configFile()) || {};
+  const known = json(configFile(), MAX_CONFIG_BYTES), config = known || {};
   const costs = config.additionalModelCostsCache && typeof config.additionalModelCostsCache === 'object' ? config.additionalModelCostsCache : {};
   const dir = path.join(home(), 'cache', 'model-catalog');
   let names = [];
   try { names = fs.readdirSync(dir).filter(n => /-cc\.json$/.test(n)); } catch {}
-  // One file per account that has signed in here: the current one's, by its organization.
+  // One file per account that has signed in here: the current one's, by its organization, and
+  // never another's. With no organization to go by (none signed in, or no config file), only a
+  // list that is the one there; a config file that cannot be read says nothing of whose it is.
   const org = String(config.oauthAccount?.organizationUuid || '');
-  const own = org ? names.filter(n => n.startsWith(org)) : [];
-  const found = (own.length ? own : names).map(n => json(path.join(dir, n)))
+  const own = org ? names.filter(n => n.startsWith(org)) : names.length === 1 && (known || !fs.existsSync(configFile())) ? names : [];
+  const found = own.map(n => json(path.join(dir, n)))
     .filter(c => Number.isFinite(c?.fetchedAt) && now - c.fetchedAt < TOO_OLD_MS && Array.isArray(c.catalog?.config?.models))
     .sort((a, b) => b.fetchedAt - a.fetchedAt)[0];
   const rows = (found?.catalog.config.models || []).filter(m => typeof m?.id === 'string' && ID.test(m.id) && m.disabled !== true);
@@ -43,9 +49,13 @@ function read(now) {
   return {admin, member: admin.filter(m => MEMBER.test(m)), kept, costs};
 }
 
+// Which config file, and which writing of it: signing in to another account shows at once.
+function stamp() {
+  try { const s = fs.statSync(configFile()); return `${home()}|${s.ino}|${s.size}|${s.mtimeMs}`; } catch { return home(); }
+}
 let cache = null;
 function current(now = Date.now()) {
-  const key = home();
+  const key = stamp();
   if (!cache || cache.key !== key || now - cache.at >= REREAD_MS || now < cache.at) cache = {key, at: now, value: read(now)};
   return cache.value;
 }
