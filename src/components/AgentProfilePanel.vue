@@ -40,6 +40,7 @@
   <!-- A command agent: a new conversation for its program, and whether it may run at all now. -->
   <template v-if="detail.mode==='command'&&user?.role==='admin'">
    <f7-list inset class="cc-settings-list"><f7-list-item link no-chevron class="command-fresh" :class="{disabled:busyPhase}" :title="ct('開始新的一串')" :footer="ct('之後的訊息不會帶到先前的內容，聊天記錄會留著。')" @click.prevent="!busyPhase&&freshStart()"><template #media><f7-icon f7="plus_bubble"/></template></f7-list-item></f7-list>
+   <f7-block-footer v-if="detail.command?.left" class="command-left">{{ct('這個 Agent 的程式停不下來，還在執行，所以占著一個名額，也不能再送訊息。暫停或啟動這個 Agent 會再試著結束它；但它如果已經換成別的程序，CC Agent 就不會再動它，請自己在這台電腦上確認後結束下面的程序。')}} PID {{detail.command.left.join(', ')}}</f7-block-footer>
    <f7-block-footer v-if="!detail.command?.enabled" class="command-off">{{ct('指令型 Agent 目前是關的，請先到管理頁打開。')}}</f7-block-footer>
   </template>
   <template v-else-if="user?.role==='admin'">

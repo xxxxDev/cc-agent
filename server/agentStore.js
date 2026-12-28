@@ -17,7 +17,7 @@ const roles=require('./services/roles');
 const unsandboxedCommands=require('../channel/unsandboxedCommands.cjs');
 const runtimeTools=require('../channel/runtimeTools.cjs');
 const platform=require('../channel/platform.cjs');
-const commandAgent=require('./commandAgent');
+const commandAgent=require('./commandAgent');const commandVolumes=require('./commandVolumes');const commandFolders=require('./commandFolders');const commandCopy=require('./commandCopy');const {ours,upTo,openTo,wayTo,rootsAlone,rootsOpen}=commandFolders;
 const ROOT = path.resolve(__dirname, '..');
 // A process that names no data folder gets a new empty one, never this repository's live
 // .local and, with it, the live tmux socket (a second process reading the wrong data
@@ -40,6 +40,7 @@ const shells = require('./terminalShells').create({stateRoot});
 // writing is split, and only the owners that actually changed are written.
 const usersRoot = path.join(stateRoot, 'users');
 const settingsFile = path.join(stateRoot, 'agent-settings.json');
+const commandCopies = commandCopy.create(stateRoot);
 const ownerFile = owner => path.join(usersRoot, owner, 'conversations.json');
 // Several code paths call save() defensively after doing nothing, so the same
 // bytes were being written again. Comparing first is far cheaper than the write.
@@ -53,13 +54,15 @@ function writeJson(file, value) {
  fs.renameSync(tmp, file);
  written.set(file, text);
 }
+// Owners whose file is there and could not be read at this start: their agents are not deleted, only unknown.
+const unreadOwners = new Set();
 function load() {
  const conversations = [];
  let agentSettings = {};
  try { if (fs.existsSync(settingsFile)) agentSettings = JSON.parse(fs.readFileSync(settingsFile, 'utf8')); } catch {}
  if (fs.existsSync(usersRoot)) {
   for (const owner of fs.readdirSync(usersRoot)) {
-   try { conversations.push(...(JSON.parse(fs.readFileSync(ownerFile(owner), 'utf8')).conversations || [])); } catch {}
+   try { conversations.push(...(JSON.parse(fs.readFileSync(ownerFile(owner), 'utf8')).conversations || [])); } catch (e) { if (!['ENOENT', 'ENOTDIR'].includes(e.code)) { unreadOwners.add(owner); console.error(`conversations of ${owner} could not be read (${e.message}): its agents are not known, and nothing of them is removed`); } }
   }
  }
  return {conversations, agentSettings};
@@ -368,7 +371,7 @@ function create(owner,{title,description='',memory='',model,effort,mode='claude'
  // only while the owner is an active admin (launchAccess).
  const profile=agentProfile.validate({title:title||'新的對話',description,memory,model,effort,...(access!==undefined?{access}:{})},{},callerRole,own);
  assertFullAccessGrant(owner,profile.access,callerRole);
- if(threshold===undefined)threshold=getPreferences(owner).compactThreshold;
+ if(threshold===undefined)threshold=state.agentSettings?.compactThreshold??5;
  if(!['claude','demo','command'].includes(mode))throw error('Invalid mode');
  if(mode==='command'){if(callerRole!=='admin')throw error(COMMAND_ADMIN,403);commandProgram(owner);profile.access=commandAccess(profile.access);}
  if(!Number.isInteger(threshold)||threshold<0||threshold>10)throw error('交接門檻必須為 0–10（0 為不自動換代）');
@@ -616,8 +619,7 @@ const memberLimits=owner=>roles.forAccount(owner);
 // since, a folder replaced by a link, or an account given another role leaves less of it. What
 // an admin granted on top (accessAdded), or a scope an admin set whole (accessBy), stands as it
 // is, as on an agent the admin made.
-function scopeOf(c,limit){
- const access=agentAccess.of(c);
+function scopeOf(c,limit,access=agentAccess.of(c)){
  // A template's, taken by a member (provision): as it is, but for a folder that is no longer there.
  if(c.accessBy==='template')return agentAccess.capped(access,{allow:[],readOnly:[],domains:access.domains,mcp:access.mcp||[]},access);
  if(!c.selfMade||c.accessBy==='admin')return access;
@@ -842,7 +844,7 @@ function launch(c) {
  const g=active(c);delete g.turnOpen;
  if(c.mode==='demo'){g.ready=true;g.phase='ready';g.heartbeat=Date.now();save(c);return;}
  // Nothing to start: a command agent is ready until it is paused, and only while it may run.
- if(c.mode==='command'){commandProgram(c.owner);if(g.phase!=='busy'){g.ready=true;g.phase='ready';g.lastError='';delete c.pausedByOwner;save(c);}return;}
+ if(c.mode==='command'){commandProgram(c.owner);if(commandAgent.leftovers(c.id).length)commandAgent.stop(c.id);if(g.phase!=='busy'){g.ready=true;g.phase='ready';g.lastError='';delete c.pausedByOwner;save(c);}return;}
  if(['starting','ready','busy','handing-off'].includes(g.phase)&&g.heartbeat>Date.now()-15000)return;
  // A session seen before this start says nothing about the one started now.
  sessionSeenAt.delete(g);
@@ -946,7 +948,7 @@ function restartByOwner(c){
 // straight in. An interrupted turn fires no Stop
 // hook, so the turn is closed here rather than waiting for one.
 function interrupt(c) {
- if(c.mode==='command'){if(!commandAgent.stop(c.id))throw error('目前沒有進行中的回覆',409);endCommandRun(c);save(c);return;}
+ if(c.mode==='command'){if(!commandAgent.stop(c.id))throw error('目前沒有進行中的回覆',409);if(active(c).phase==='busy'){endCommandRun(c);save(c);}return;}
  if(c.mode!=='claude')throw error('只有 Claude Agent 可以中斷',400);
  const g=active(c);
  // While its transcript is still being read after a restart (transcript.currentWork's
@@ -1459,9 +1461,10 @@ function send(c,text,key,attachmentIds=[],extra={}) {
  // admin's words name nobody else's agent.
  if(c.title==='新的對話'&&!c.templateId&&!extra.sentBy)c.title=(agentProfile.oneLine(text)||agentProfile.oneLine(files[0]?.name)).slice(0,28).trim()||'新的對話';
  // Starting stays starting: the channel's poll hands the queue over once it is ready.
- if(g.ready||!woke)g.phase='busy';save(c);
+ // A command agent whose message cannot be saved runs nothing and is not left busy: the next one is taken.
+ if(g.ready||!woke)g.phase='busy';try{save(c);}catch(e){if(c.mode==='command')endCommandRun(c);throw e;}
  if(c.mode==='demo')setTimeout(()=>{if(active(c)!==g||g.phase!=='busy')return; m.delivery='completed';add(c,'assistant','【模擬回覆，未呼叫 Claude】\n已收到：'+m.text+'\n\n此模式可測試登入隔離、聊天保存與交接流程。已保存記憶：'+(c.memory||'尚無'));g.phase='ready';g.heartbeat=Date.now();save(c);},450);
- if(c.mode==='command')runCommandAgent(c,g,m);
+ if(c.mode==='command')try{runCommandAgent(c,g,m);}catch(e){endCommandRun(c);throw e;}
  return m;
 }
 // Command agents (commandAgent.js): one program for all of them, named by an admin on the Admin
@@ -1471,29 +1474,45 @@ function send(c,text,key,attachmentIds=[],extra={}) {
 // rest on process groups and file owners as macOS and Linux have them.
 const COMMAND_ACCESS='指令型 Agent 的唯讀資料夾由它的擁有者在 Agent Profile 設定。';
 const COMMAND_ADMIN='指令型 Agent 只有管理員能建立和使用。';
-function commandSetting(){const s=state.agentSettings?.commandAgent;return {enabled:s?.enabled===true&&!platform.isWin,program:typeof s?.program==='string'?s.program:''};}
+function commandSetting(){const s=state.agentSettings?.commandAgent;return {enabled:s?.enabled===true&&!platform.isWin,program:typeof s?.program==='string'?s.program:'',...(s?.program&&typeof s.folder==='string'&&s.folder?{folder:s.folder}:{})};}
 // The program's file: what a schedule's own program is held to (launcherProblem) and more: not
 // in CC Agent's folder or the accounts' project folders, with no second name (a hard link), which
 // could sit where an agent writes, and in a folder of this account's or root's that no agent may
-// write any part of, since the program may load what is beside or beneath it. What it loads from
-// anywhere else is not known here.
-function commandProgramProblem(program){
- const real_=p=>{try{return fs.realpathSync.native(p);}catch{return path.resolve(p);}},real=real_(program);
- if([ROOT,require('./accountFolders').root()].filter(Boolean).some(root=>real.startsWith(real_(root)+path.sep)))return '程式不能放在 CC Agent 的資料夾或帳號的專案資料夾裡';
- const problem=launcherProblem(program);if(problem)return problem.replace(/指令的執行檔|指令/,'程式');
+// write any part of, since the program may load what is beside or beneath it. One that loads more
+// is named with its project folder (folder), any folder around it, which is then held to the same
+// in place of its own. Nor may another account change any of the folders above (openTo). What it
+// loads from anywhere else is not known here.
+function commandProgramProblem(program,folder){
+ const real=realOf(program);
+ if([ROOT,require('./accountFolders').root()].filter(Boolean).some(root=>real.startsWith(realOf(root)+path.sep)))return '程式不能放在 CC Agent 的資料夾或帳號的專案資料夾裡';
+ const problem=launcherProblem(program);if(problem)return problem.replace(/指令的執行檔|指令/,'程式')+(problem.endsWith('agent 寫得到的地方')?grantsNear([folder||path.dirname(real)]):'');
  if(fs.statSync(real).nlink!==1)return '程式不能有其他硬連結';
- const folder=path.dirname(real),uid=process.getuid?.();
- if(uid!==undefined&&![uid,0].includes(fs.statSync(folder).uid))return '程式所在的資料夾必須屬於這個服務的帳號';
- return agentTouches(folder)?'程式所在的資料夾（包含底下的資料夾）不能有 agent 寫得到的地方':null;
+ const own=path.dirname(real),uid=process.getuid?.();
+ if(uid!==undefined&&![uid,0].includes(fs.statSync(own).uid))return '程式所在的資料夾必須屬於這個服務的帳號';
+ const open=openTo([real]);if(open)return '其他帳號改得到程式，或放著它的某一層資料夾。請把下面這一個的擁有者、權限和 ACL（可用 ls -lde 查看）改成只有這個服務的帳號能修改\n'+open;
+ if(!folder)return agentTouches(own)?'程式所在的資料夾（包含底下的資料夾）不能有 agent 寫得到的地方'+grantsNear([own]):null;
+ // A link put in its place since leads the program elsewhere too, which commandProgram sees.
+ let st;try{st=fs.statSync(folder);}catch{}
+ if(!st?.isDirectory())return '程式的專案資料夾不存在，或不是資料夾';
+ if(!runtimeTools.inside(real,folder))return '程式的專案資料夾必須包含程式';
+ return agentTouches(folder)?'程式的專案資料夾（包含底下的資料夾）不能有 agent 寫得到的地方'+grantsNear([folder]):null;
 }
 const touches=(a,b)=>runtimeTools.inside(a,b)||runtimeTools.inside(b,a);
 // Whether an agent may write this folder, something in it, or a folder it is in.
 const agentTouches=dir=>[...agentPlaces(),require('./accountFolders').root()].filter(Boolean).some(p=>touches(dir,p));
-// Where a run looks programs up: the service's PATH without folders that are relative or missing
-// or that an agent may write, each as its real location.
+// Which agents were given a folder that touches one of these, with that folder, a line for each:
+// only an admin is told why a command agent does not run (commandProgram).
+const grantsNear=dirs=>state.conversations.filter(c=>!gone(c)).flatMap(c=>agentAccess.entries(c).allow.filter(a=>dirs.some(d=>touches(d,realOf(expandHome(a))))).map(a=>`\nAgent "${c.title||c.id}": ${a}`)).join('');
+// Where a run looks programs up: the service's PATH without folders that are relative or missing,
+// that an agent may write, that another account may change (openTo) or that are on a disk where
+// that cannot be told (commandVolumes.js), each as its real location.
 function commandPath(){
- const dirs=String(agentEnv().PATH||'').split(path.delimiter).flatMap(d=>{try{const real=fs.realpathSync.native(d);return path.isAbsolute(d)&&fs.statSync(real).isDirectory()&&!agentTouches(real)?[real]:[];}catch{return [];}});
- return [...new Set(dirs)].join(path.delimiter)||'/usr/bin:/bin';
+ const dirs=[...new Set(String(agentEnv().PATH||'').split(path.delimiter).flatMap(d=>{try{const real=runtimeTools.realpath(d);return path.isAbsolute(d)&&fs.statSync(real).isDirectory()&&!agentTouches(real)?[real]:[];}catch{return [];}}))];
+ // Nobody else may put a new file in one either, as anyone may in a folder like /tmp. The lists
+ // are asked for of all of them first, as a rule none is open.
+ const closed=dirs.filter(d=>ours(fs.statSync(d)));
+ const kept=openTo(closed)?closed.filter(d=>!openTo([d])):closed,odd=ds=>commandVolumes.problem([...new Set(ds.flatMap(upTo))],[]);
+ return (kept.length&&odd(kept)?kept.filter(d=>!odd([d])):kept).join(path.delimiter)||'/usr/bin:/bin';
 }
 // The interpreter a script names in its first line runs in its place: held to the program's own
 // rules on who can change it and its folder. Named by a full path, or as `env name` or
@@ -1503,106 +1522,170 @@ function commandPath(){
 // and must be the same at each run: files, as named and as found, with a hash of what is in them
 // or, for the system's own (systems), that they are, so an update of the system stops nothing;
 // folders, where the file or a link on the way to it sits; trees, a Python environment's whole
-// folder, whose python loads what is under it.
+// folder, whose python loads what is under it. A file that is no program of this system and names
+// no interpreter could not be started. steps, not kept: each file as named, as found and as it was
+// then (seenOf).
 const UNCLEAR='程式第一行的直譯器看不懂，請寫它的完整路徑',MISSING='找不到程式第一行的直譯器，或沒有執行權限',ENV='/usr/bin/env';
+const CRLF='第一行的結尾是 Windows 換行（CRLF），系統會因此找不到直譯器。請把檔案改存成 LF 換行，再指定一次',NO_LINE='這是文字檔，但開頭不是 #!，系統不知道要用什麼執行。請把第一行寫成 #! 加上直譯器的完整路徑，例如 #!/usr/bin/python3，前面不能有空白或 BOM',FOREIGN='這個執行檔是給別的作業系統用的，請改用這台電腦能執行的程式';
+// What a compiled program for another system begins with: Windows, and Linux or macOS.
+const foreign=head=>head.toString('latin1',0,2)==='MZ'||(process.platform==='darwin'?/^7f454c46/:/^(cafebabe|c[ef]faedfe|feedfac[ef])/).test(head.toString('hex',0,4));
+const firstBytes=file=>{const head=Buffer.alloc(512),fd=fs.openSync(file,'r');try{return head.subarray(0,fs.readSync(fd,head,0,512,0));}finally{fs.closeSync(fd);}};
 function interpreterChain(program){
- const files=[],folders=new Set(),trees=new Set(),no=problem=>({problem});
+ const files=[],steps=[],folders=new Set(),trees=new Set(),no=problem=>({problem});
  for(let file=program;;){
-  const head=Buffer.alloc(512),fd=fs.openSync(file,'r');let line;
-  try{line=/^#!([^\n]*)/.exec(head.toString('utf8',0,fs.readSync(fd,head,0,512,0)))?.[1];}finally{fs.closeSync(fd);}
-  if(line===undefined)return {files,folders:[...folders],trees:[...trees]};
+  const head=firstBytes(file),size=head.length;
+  const line=/^#!([^\n]*)/.exec(head.toString('utf8',0,size))?.[1],which=file===program?'':'\n'+file;
+  if(line?.includes('\r'))return no(CRLF+which);
+  // Text holds no zero byte; a compiled program does.
+  if(line===undefined&&!head.subarray(0,size).includes(0))return no(NO_LINE+which);
+  if(line===undefined&&foreign(head))return no(FOREIGN+which);
+  if(line===undefined)return {files,folders:[...folders],trees:[...trees],steps};
   let [at,...rest]=line.trim().split(/\s+/);
   if([ENV,'/bin/env'].includes(at)){
    const name=rest[rest[0]==='-S'?1:0]||'';
    // An option or an assignment in its place is found nowhere, and so refused.
    at=name.includes('/')?name:commandPath().split(path.delimiter).map(d=>path.join(d,name)).find(f=>{try{fs.accessSync(f,fs.constants.X_OK);return fs.statSync(f).isFile();}catch{return false;}});
-   if(!at)return no('在 agent 寫不到的 PATH 資料夾裡找不到程式第一行的直譯器，請寫它的完整路徑');
+   if(!at)return no('在 PATH 裡，agent 和其他帳號都改不了的資料夾中找不到程式第一行的直譯器，請寫它的完整路徑');
   }
   if(!path.isAbsolute(at)||files.length>3)return no(UNCLEAR);
-  let real,st,way,hash,env;
+  // Before anything of what it leads to is read: an agent could make it lead anywhere.
+  const way=wayTo(at),theirs=[...way.folders].filter(agentWritable);
+  if(theirs.length)return no('程式第一行的直譯器要經過 agent 寫得到的地方，agent 可以把它換掉。請寫直譯器實際所在的完整路徑'+grantsNear(theirs));
+  let real,st,hash,env;
   try{
-   real=fs.realpathSync.native(at);st=fs.statSync(real);fs.accessSync(real,fs.constants.X_OK);if(!st.isFile())return no(MISSING);
-   way=wayTo(at);hash=hashOf(real);env=fs.realpathSync.native(ENV);
+   real=runtimeTools.realpath(at);steps.push([at,real,seenOf(real)]);st=fs.statSync(real);fs.accessSync(real,fs.constants.X_OK);if(!st.isFile())return no(MISSING);
+   hash=hashOf(real);env=runtimeTools.realpath(ENV);
   }catch{return no(MISSING);}
   // By name, or a copy of it. Where one program is env, sh and the rest, by the name it is
   // called with, only the name tells.
   if([...way.names,path.basename(real)].some(n=>/^g?env$/i.test(n))||path.basename(env)==='env'&&hash===hashOf(env))return no(UNCLEAR);
-  if(!ours(st)||[...way.folders].some(d=>!ours(fs.statSync(d))||agentWritable(d)))return no('程式第一行的直譯器和它所在的資料夾，必須屬於這個服務的帳號或 root，而且其他人和 agent 都不能修改');
+  if(!ours(st)||[...way.folders].some(d=>!ours(fs.statSync(d))))return no('程式第一行的直譯器和它所在的資料夾，必須屬於這個服務的帳號或 root，而且其他人和 agent 都不能修改');
+  const open=openTo([real,...way.folders]);
+  if(open)return no('其他帳號改得到程式第一行的直譯器，或放著它的某一層資料夾。請把下面這一個的擁有者、權限和 ACL（可用 ls -lde 查看）改成只有這個服務的帳號或 root 能修改\n'+open);
   // Another name of a system file gives nobody a way to write it.
-  if(st.nlink!==1&&st.uid!==0)return no('程式第一行的直譯器不能有其他硬連結');
+  if(st.nlink!==1&&(!rootsAlone(st)||rootsOpen([real])))return no('程式第一行的直譯器不能有其他硬連結');
   if([ROOT,require('./accountFolders').root()].filter(Boolean).some(r=>[real,...way.folders].some(p=>runtimeTools.inside(p,r))))return no('程式第一行的直譯器不能放在 CC Agent 的資料夾或帳號的專案資料夾裡');
   for(const d of way.folders){
    folders.add(d);const tree=path.dirname(d);
    if(!fs.existsSync(path.join(tree,'pyvenv.cfg')))continue;
-   if(!ours(fs.statSync(tree))||agentTouches(tree))return no('程式第一行的直譯器屬於一個 Python 環境，那個環境的資料夾（包含底下的資料夾）不能有其他人或 agent 寫得到的地方');
+   if(!ours(fs.statSync(tree))||agentTouches(tree))return no('程式第一行的直譯器屬於一個 Python 環境，那個環境的資料夾（包含底下的資料夾）不能有其他人或 agent 寫得到的地方'+grantsNear([tree]));
    trees.add(tree);
   }
   files.push({at,file:real,...(systems(real)?{system:true}:{hash})});file=real;
  }
 }
-// This account's or root's, and nobody else's to write. On macOS the admin group may, as in
-// Homebrew's own folders: its members can become root anyway.
-function ours(st){
- const uid=process.getuid?.();
- return (uid===undefined||[uid,0].includes(st.uid))&&!(st.mode&0o002)&&(!(st.mode&0o020)||process.platform==='darwin'&&st.gid===80);
-}
 // A file that is root's, as is every folder up to /, with nobody else able to write any of them.
-function systems(file){
- for(let at=file;;at=path.dirname(at)){
-  const st=fs.statSync(at);if(st.uid!==0||st.mode&0o022)return false;
-  if(at===path.dirname(at))return true;
- }
-}
-// The folders that decide where a path ends: the file's own, and each one a link on the way sits
-// in; and the names the file itself goes by on the way.
-function wayTo(file){
- const folders=new Set(),names=[path.basename(file)],rest=file.split('/').filter(Boolean);let at='/',links=0;
- while(rest.length){
-  const next=path.join(at,rest.shift());
-  if(!fs.lstatSync(next).isSymbolicLink()){if(rest.length)at=next;continue;}
-  if(++links>40)throw error(MISSING);
-  const to=fs.readlinkSync(next);folders.add(at);
-  if(!rest.length)names.push(path.basename(to));
-  if(path.isAbsolute(to))at='/';
-  rest.unshift(...to.split('/').filter(Boolean));
- }
- folders.add(at);
- return {names,folders:new Set([...folders].map(d=>fs.realpathSync.native(d)))};
-}
-// What is in a file, read again only once its inode or times say it may have changed: whoever
-// writes a file can set its time of change no other way than by the clock.
+const systems=file=>upTo(file).every(p=>{const st=fs.statSync(p);return st.uid===0&&!(st.mode&0o022);});
+// Which file is there and when it last changed in any way, its name, owner and mode included:
+// whoever writes a file can set its time of change no other way than by the clock. null: nothing.
+const marks=s=>[s.dev,s.ino,s.size,s.mtimeNs,s.ctimeNs].join(' ');
+const seenOf=file=>{try{return marks(fs.statSync(file,{bigint:true}));}catch{return null;}};
+// What is in a file, read again only once its inode or times say it may have changed. A volume may
+// tell times only roughly, so that a second change looks like the first: what changed within the
+// last two seconds is read again the next time too.
 const hashes=new Map();
 function hashOf(file){
- const s=fs.statSync(file,{bigint:true}),seen=[s.dev,s.ino,s.size,s.mtimeNs,s.ctimeNs].join(' '),had=hashes.get(file);
- if(had?.seen===seen)return had.hash;
+ const had=hashes.get(file);if(had&&had.seen===seenOf(file))return had.hash;
  const sum=createHash('sha256'),part=Buffer.alloc(1<<20),fd=fs.openSync(file,'r');
- try{for(let n;(n=fs.readSync(fd,part,0,part.length,null));)sum.update(part.subarray(0,n));}finally{fs.closeSync(fd);}
- const hash=sum.digest('hex');hashes.set(file,{seen,hash});return hash;
+ try{
+  const s=fs.fstatSync(fd,{bigint:true});for(let n;(n=fs.readSync(fd,part,0,part.length,null));)sum.update(part.subarray(0,n));
+  const hash=sum.digest('hex');if(Date.now()-Number(s.ctimeMs)>2000)hashes.set(file,{seen:marks(s),hash});else hashes.delete(file);return hash;
+ }finally{fs.closeSync(fd);}
 }
-// Whether a folder an agent is to write reaches what a command agent runs: the program's folder or
-// a Python environment, over or under it; the folder of its interpreter, or of a link to it, over it.
+// Whether a folder an agent is to write reaches what a command agent runs: the program's folder
+// (its project folder, when named) or a Python environment, over or under it; the folder of its
+// interpreter, or one the path to it depends on, over it.
 function reachesCommand(entry){
- const {program,runs}=state.agentSettings?.commandAgent||{},at=expandHome(entry);
- return !!program&&([path.dirname(program),...(runs?.trees||[])].some(d=>touches(at,d))||(runs?.folders||[]).some(d=>runtimeTools.inside(d,at)));
+ const {runs}=state.agentSettings?.commandAgent||{},{program,folder}=commandSetting(),at=expandHome(entry);
+ return !!program&&([folder||path.dirname(program),...(runs?.trees||[])].some(d=>touches(at,d))||(runs?.folders||[]).some(d=>runtimeTools.inside(d,at)));
 }
-// The program's file and its interpreter as they are now: {problem}, or {runs} (interpreterChain).
-function lookAtProgram(program){
- const wrong=commandProgramProblem(program);if(wrong)return {problem:wrong};
- const {problem,...runs}=interpreterChain(fs.realpathSync.native(program));
- return problem?{problem}:{runs};
+// What the walk through the folders a program loads from (commandFolders.js) is asked, and why what it
+// found does not do: both languages, since it may be found only once the message is in the chat, and
+// what it is about; or null. places: where an agent may write.
+const walkAsk=trees=>({dirs:trees,places:[...new Set([...agentPlaces(),require('./accountFolders').root()].filter(Boolean))].sort()});
+const CONTENT_CHANGED='程式的內容和管理員指定時的不一樣了（自己更新過也會這樣）。請管理員確認沒問題後，到管理頁把同一支程式重新指定一次。';
+const WALK={
+ open:['程式的資料夾、專案資料夾或 Python 環境底下，有其他帳號改得到的東西。請把下面這一個的擁有者、權限和 ACL（可用 ls -lde 查看）改成只有這個服務的帳號能修改。整個資料夾可以用 chmod -R go-w 一次改好，ACL 用 chmod -R -N 拿掉','Something beneath the program\'s folder, its project folder or its Python environment can be changed by another account. Change the owner, mode and ACL (see them with ls -lde) of the one below so that only this service\'s account can change it. For a whole folder, use chmod -R go-w, and chmod -R -N for ACLs.'],
+ twin:['程式的資料夾、專案資料夾或 Python 環境底下，有檔案在別處還有另一個名字（硬連結），從那裡改會連這裡一起改，而系統不會說那個名字在哪裡。請換成獨立的複本：pnpm 用 --package-import-method=copy、uv 用 --link-mode=copy 重新安裝，git clone 加上 --no-hardlinks，或把整個資料夾複製一份','A file beneath the program\'s folder, its project folder or its Python environment has another name (a hard link) somewhere else. A change made there changes it here too, and the system does not say where that name is. Use copies of their own: install again with pnpm --package-import-method=copy or uv --link-mode=copy, clone with git clone --no-hardlinks, or make a copy of the whole folder.'],
+ link:['程式的資料夾、專案資料夾或 Python 環境底下，有連結通到或經過其他帳號改得到的地方。請把連結拿掉，或把那個地方改成只有這個服務的帳號能修改','Beneath the program\'s folder, its project folder or its Python environment, a link leads to, or goes by way of, a place another account can change. Remove the link, or change that place so that only this service\'s account can change it.'],
+ agent:['程式的資料夾、專案資料夾或 Python 環境底下，有連結通到或經過 agent 寫得到的地方。請把連結拿掉，或收回那個資料夾','Beneath the program\'s folder, its project folder or its Python environment, a link leads to, or goes by way of, a place an agent may write. Remove the link, or take that folder back from the agent.'],
+ large:['程式的資料夾、專案資料夾和 Python 環境太大，或看太久：合起來最多 200,000 個檔案和資料夾、10 秒。請把程式放進小一點的資料夾，或指定範圍小一點的專案資料夾','The program\'s folder, its project folder and its Python environment are too large, or take too long to look through: at most 200,000 files and folders and 10 seconds for all of them. Put the program in a smaller folder, or name a smaller project folder.'],
+ volume:['程式、直譯器、它們的資料夾或 CC Agent 的資料資料夾放在不支援的磁碟上（例如忽略擁有者的外接磁碟、網路分享、exFAT），看不出還有誰改得到。請移到這台電腦自己的磁碟，或在磁碟的設定裡取消「忽略擁有者」','The program, its interpreter, a folder of theirs or CC Agent\'s data folder is on a disk that is not supported (such as an external disk that ignores ownership, a network share or exFAT), where it cannot be told who else may change it. Move it to this computer\'s own disk, or have the disk no longer ignore ownership.'],
+ twice:['程式的資料夾或 CC Agent 的資料資料夾也掛載在另一個位置，從那裡給 agent 寫入會看不出來。請先卸載另一個位置','The program\'s folder or CC Agent\'s data folder is mounted in a second place too, and an agent given that place would not be noticed. Unmount the second place first.'],
+ gone:['檢查程式的工作無法啟動：CC Agent 用的 Node.js 已經不在原來的位置，更新過 Node.js 就會這樣。請重新啟動 CC Agent','The check of the program could not be started: the Node.js that CC Agent runs on is no longer where it was, as after an update of Node.js. Restart CC Agent.'],
+ // Why the copy that would be started cannot be made, or its folder not be taken away (commandCopy.js).
+ locked:['CC Agent 每次執行前，會在自己的資料資料夾裡放一份核對過的複本來執行，但這個服務的帳號不能在那裡新增或執行檔案（例如唯讀，或不准執行程式（noexec）的磁碟）。請讓這個帳號可以寫入下面這個資料夾，而且它的磁碟可以執行程式','Before each run CC Agent puts a checked copy of the program in its own data folder and starts that, but this service\'s account cannot make a file there, or not run it (such as on a disk that is read-only, or mounted noexec). Let this account write the folder below, on a disk that lets programs run.'],
+ space:['磁碟空間不夠，放不下執行用的複本。請先清出空間','There is not enough space on the disk for the copy of the program that is started. Make room first.'],
+ many:['程式的資料夾裡東西太多：每次執行都要為直接放在裡面的每個檔案和資料夾建立一個連結（有設定專案資料夾時，從它到程式的每一層都算），合起來最多 10,000 個，更裡面的不算。請把程式移到自己的資料夾','There is too much in the program\'s folder: each run gets a link for every file and folder directly in it (with a project folder, in each folder from that one down to the program), at most 10,000 together. What lies deeper does not count. Move the program to a folder of its own.'],
+ heavy:['程式太大：執行前要複製並核對整個檔案，最多 256 MB。請指定小一點的程式，例如用一個小腳本啟動大的那個','The program is too large: the whole file is copied and checked before it runs, at most 256 MB. Name a smaller one, such as a small script that starts the large one.'],
+ given:['CC Agent 放執行用複本的資料夾，或它上面的某一層，其他帳號改得到。請把下面這一個的擁有者、權限和 ACL（可用 ls -lde 查看，用 chmod -N 拿掉 ACL）改成只有這個服務的帳號能修改','The folder where CC Agent puts the copy that is started, or one above it, can be changed by another account. Change the owner, mode and ACL of the one below (ls -lde shows them, chmod -N takes an ACL away) so that only this service\'s account can change it.'],
+ waiting:['在 Mac 上，編譯過的程式執行後，複本要保留 30 秒，連同執行中的，同時最多 8 份，現在已經滿了，所以這次沒有啟動。設定沒有變，請過一會兒再送一次。腳本不受這個限制','On a Mac the copy of a compiled program stays for 30 seconds after the start, and there may be no more than 8 at a time, those of runs under way included. There are that many now, so nothing was started. The setting has not changed: send the message again in a moment. Scripts are not held to this.'],
+ stuck:['執行用的暫時資料夾刪不掉，也移不走，所以在它清掉之前不會再啟動程式。通常是它或放它的資料夾被鎖住了。裡面若有要留的檔案，請先拿出來，再刪掉下面這個資料夾：macOS 先用 chflags -R nouchg,nouappnd 和 chmod -R -N，Linux 先用 chattr -R -i -a，再用 rm -R。解除之後直接再試一次也可以，CC Agent 會自己清掉','The folder made for a run can be neither deleted nor moved, so the program is not started again until it is gone. Most often it, or the folder that holds it, has been locked. Take out what you want to keep, then delete the folder below: first chflags -R nouchg,nouappnd and chmod -R -N on macOS or chattr -R -i -a on Linux, then rm -R. Once that is undone you can also just try again: CC Agent takes the folder away by itself.'],
+ content:[CONTENT_CHANGED,'What is in the program is not what an admin named (an update of your own does this too). An admin should check that it is right, then name the same program again on the Admin page.'],
+ unread:['程式的檢查沒有做完，所以不會執行。請先排除下面的原因','The check of the program could not be finished, so it is not run. Put right what is said below first.']};
+const volumeProblem=odd=>odd&&{say:WALK[odd.kind],about:odd.at+(odd.detail?' ('+odd.detail+')':'')};
+function walkProblem(r){
+ const more=r.more?` (+${r.more})`:'';
+ if(r.open)return {say:WALK.open,about:r.open+more};
+ if(r.twin)return {say:WALK.twin,about:r.twin+more};
+ if(r.link)return {say:r.by?WALK.agent:WALK.link,about:`${r.link} -> ${r.to}`+(r.by?grantsNear([r.by]):'')};
+ if(r.slow||r.big)return {say:WALK.large,about:r.slow||r.big};
+ if(r.gone)return {say:WALK.gone,about:r.gone};
+ return r.odd?volumeProblem(r.odd):r.fine?null:{say:WALK.unread,about:r.unread||'?'};
+}
+const problemText=(p,zh=0)=>p&&p.say[zh]+'\n'+p.about;
+const MOVING='檢查的時候，程式或它的直譯器正在變動。請等它更新完再試一次';
+// The program's file, its interpreter and the folders above them as they are now: {problem}, or
+// {runs} (interpreterChain), what is in the program (hash), the folders it loads from (trees), which
+// are still to be walked through (commandFolders.js), and still(), whether the files are the very ones
+// that were looked at, unchanged since, in the same folders. Anything that cannot be read is a problem.
+// A folder renamed away and back has another time of change than its contents have, which an entry
+// made or taken away in it does not do.
+function lookAtProgram(program,folder){
+ try{
+  const real=realOf(program),first=[program,real,seenOf(real)];
+  const wrong=commandProgramProblem(program,folder);if(wrong)return {problem:wrong};
+  const {problem,steps,...runs}=interpreterChain(real);if(problem)return {problem};
+  const above=[...new Set([first,...steps].flatMap(([,file])=>upTo(path.dirname(file))))].map(d=>[d,fs.statSync(d,{bigint:true})]);
+  const trees=[...new Set([folder||path.dirname(real),...runs.trees])],files=[real,...runs.files.map(f=>f.file)];
+  // A second mount of a folder where only root may write gives an agent nothing.
+  const odd=volumeProblem(commandVolumes.problem([...new Set([...files,...trees,...runs.folders,realOf(stateRoot)].flatMap(upTo))],[...new Set([...trees,...runs.folders.filter(d=>!systems(d)),realOf(stateRoot)])]));
+  if(odd)return {problem:problemText(odd)};
+  const hash=hashOf(real),same=([d,s])=>{const n=fs.statSync(d,{bigint:true});return n.dev===s.dev&&n.ino===s.ino&&(n.ctimeNs===s.ctimeNs||n.ctimeNs===n.mtimeNs);};
+  const still=()=>{try{return [first,...steps].every(([at,file,seen])=>!!seen&&runtimeTools.realpath(at)===file&&seenOf(file)===seen)&&above.every(same);}catch{return false;}};
+  return still()?{runs,hash,trees,still}:{problem:MOVING};
+ }catch(e){return {problem:WALK.unread[0]+'\n'+(String(e.stderr||'').trim()||e.message)};}
 }
 const RUNS_CHANGED='程式第一行的直譯器和指定程式時的不一樣了（Homebrew 或 nvm 更新也會這樣）。請管理員確認沒問題後，到管理頁把同一支程式重新指定一次。';
-const sameRuns=runs=>JSON.stringify(runs)===JSON.stringify(state.agentSettings?.commandAgent?.runs);
-// The program to run for this account now, or why not. Kept as the real path (setPreferences):
-// a link put in its place since is refused.
+const NOT_APPROVED='這個設定是較早的版本存的，沒有記下管理員指定的是什麼內容，所以不會執行。請管理員確認程式沒問題後，到管理頁把同一支程式重新指定一次。';
+// Why what a look found (lookAtProgram) is not what an admin named, or null. Only naming the program
+// (commandCheck) approves its content, kept as approved {file, hash}; a setting from before that was
+// kept has none, and what happens to be there now is not taken for it.
+function notNamed({runs,hash}){
+ const s=state.agentSettings?.commandAgent;
+ return !s?.approved?NOT_APPROVED:s.approved.file!==s.program||s.approved.hash!==hash?CONTENT_CHANGED:JSON.stringify(runs)!==JSON.stringify(s.runs)?RUNS_CHANGED:null;
+}
+// The same for the Admin page, from the files alone, without the look at all around them; for one
+// whose first line looks its interpreter up by name, whether that still finds the same.
+function commandConfirm(){
+ const s=state.agentSettings?.commandAgent;if(!s?.program||platform.isWin)return {};
+ if(!s.approved)return {confirm:'old'};
+ try{if(s.approved.file===s.program&&hashOf(s.program)===s.approved.hash&&s.runs.files.every(f=>runtimeTools.realpath(f.at)===f.file&&(f.system||hashOf(f.file)===f.hash))){
+  const {problem,steps,...runs}=s.runs.files.length&&/^#!\s*\S*\/env\s/.test(firstBytes(s.program))?interpreterChain(s.program):s.runs;
+  if(problem||JSON.stringify(runs)===JSON.stringify(s.runs))return {};
+ }}catch{/* gone */}
+ return {confirm:'changed'};
+}
+// The program to run for this account now and still() (lookAtProgram), or why not. Kept as the real
+// path (setPreferences): a link put in its place since is refused.
 function commandProgram(owner){
  if(!ownerIsActiveAdmin(owner))throw error(COMMAND_ADMIN,403);
- const {enabled,program}=commandSetting();
+ const {enabled,program,folder}=commandSetting();
  if(!enabled||!program)throw error('指令型 Agent 目前是關的，請先到管理頁打開。',409);
- let real='';try{real=fs.realpathSync.native(program);}catch{}
- const {problem,runs}=real!==program?{problem:'程式不在，或已經不是當初設定的那個檔案'}:lookAtProgram(program);
- if(problem||!sameRuns(runs))throw error(problem||RUNS_CHANGED,409);
- return program;
+ let real='';try{real=runtimeTools.realpath(program);}catch{}
+ const seen=real!==program?{problem:'程式不在，或已經不是當初設定的那個檔案'}:lookAtProgram(program,folder),why=seen.problem||notNamed(seen);
+ if(why)throw error(why,409);
+ return {program,trees:seen.trees,still:seen.still};
 }
 // What it may be given to reach: read-only folders, handed to the program by name, and nothing
 // else. The program is not in the sandbox, so they are what it is asked to read, not a fence.
@@ -1616,7 +1699,7 @@ function commandAccess(access){
 // not home itself, nothing whose name starts with a dot, nothing in ~/Library, reached through no link.
 function readDirProblem(entry){
  const abs=expandHome(entry);let real,home;
- try{real=fs.realpathSync.native(abs);home=fs.realpathSync.native(require('node:os').homedir());if(!fs.statSync(real).isDirectory())return '不是資料夾';}catch{return '資料夾不存在';}
+ try{real=runtimeTools.realpath(abs);home=runtimeTools.realpath(require('node:os').homedir());if(!fs.statSync(real).isDirectory())return '不是資料夾';}catch{return '資料夾不存在';}
  if(real!==abs)return '資料夾的路徑經過連結，或大小寫和磁碟上的不同';
  if(!real.startsWith(home+path.sep))return '資料夾必須在這個服務帳號的家目錄裡';
  const parts=real.slice(home.length+1).split(path.sep);
@@ -1635,37 +1718,88 @@ function commandReadDirs(c){
 // group, an admin's view, another agent or machine, CC Agent's own notices) marks its message
 // with something more than these two and is refused, whatever is added later.
 function assertCommandSend(c,attachmentIds,extra){
- const program=commandProgram(c.owner);
- if(Object.keys(extra).some(k=>!['replyTo','mentions'].includes(k)))throw error('指令型 Agent 只回答擁有者在它的對話裡輸入的訊息。',409);
+ // Said before why the program may not run, which names agents and folders.
+ if(ownerIsActiveAdmin(c.owner)&&Object.keys(extra).some(k=>!['replyTo','mentions'].includes(k)))throw error('指令型 Agent 只回答擁有者在它的對話裡輸入的訊息。',409);
+ const {program}=commandProgram(c.owner);
  if(attachmentIds?.length)throw error('指令型 Agent 只收文字，不收附件。',400);
  const phase=active(c).phase;
- if(phase==='busy'||commandAgent.isRunning(c.id))throw error('請等待目前回覆完成。',409);
+ if(phase==='busy')throw error('請等待目前回覆完成。',409);
+ const left=commandAgent.leftovers(c.id);if(left.length)throw error(COMMAND_LEFT+'\n'+left.join(', '),409);
+ if(commandAgent.isRunning(c.id))throw error('請等待目前回覆完成。',409);
  if(phase!=='ready')throw error('這個 Agent 已暫停，請先啟動。',409);
  // One still ending counts too.
  if(commandAgent.count()>=commandAgent.MAX_RUNS)throw error('指令型 Agent 同時最多執行 4 個，請等其中一個完成再送。',409);
  newProgram(c,program);
 }
 function endCommandRun(c){for(const m of c.messages)if(['queued','delivered'].includes(m.delivery))m.delivery='interrupted';active(c).phase='ready';}
+const COMMAND_LEFT='這個 Agent 的程式停不下來，還在執行，所以占著一個名額，也不能再送訊息。暫停或啟動這個 Agent 會再試著結束它；但它如果已經換成別的程序，CC Agent 就不會再動它，請自己在這台電腦上確認後結束下面的程序。';
 const COMMAND_FAILED={
- spawn:['程式無法執行。','The program could not be run.'],timeout:['程式超過時間上限，已經停止。','The program ran past the time limit and was stopped.'],
- output:['程式的輸出超過上限，已經停止。','The program printed more than the limit and was stopped.'],exit:['程式回報失敗','The program reported a failure'],
- empty:['程式結束了，但沒有輸出回覆。','The program ended without printing a reply.']};
+ spawn:['程式無法執行。','The program could not be run.'],timeout:['程式超過時間上限，','The program ran past the time limit '],
+ output:['程式的輸出超過上限，','The program printed more than the limit '],lost:['程式結束了，但不知道結果。','The program has ended, but its result is not known.'],exit:['程式回報失敗','The program reported a failure'],
+ empty:['程式結束了，但沒有輸出回覆。','The program ended without printing a reply.'],
+ folders:['程式沒有執行。','The program was not run.'],
+ moved:['程式沒有執行：檢查的時候有東西變動了，例如程式本身、設定，或某個 Agent 可以使用的資料夾。請再送一次。','The program was not run: something changed while it was being checked, such as the program, the settings or the folders an agent may use. Send the message again.'],
+ refused:['程式沒有執行，開始前的最後一次檢查沒有通過。請再送一次；如果問題還在，會說明原因。','The program was not run: the last check before the start did not pass. Send the message again; if something is still wrong, the reason is shown.'],
+ changed:['程式或它的直譯器在開始執行的那一刻被換掉，所以這次執行馬上結束了，訊息沒有交給它。請先查清楚是誰換的。','The program or its interpreter was replaced just as it was started, so the run was ended at once and the message was not handed over. Find out who replaced it first.']};
+// What the program did beside itself, in the folder of its run (commandCopy.js): something is left there, or it only took something away.
+const COMMAND_KEPT=['程式在自己旁邊留下了東西，或是看不出有沒有留下。它原本的資料夾沒有跟著改：每次執行都用一個自己的資料夾。這次的沒有刪掉，移到了下面的位置，裡面照原本的完整路徑放。請拿出要留的檔案，再自己刪掉它。要寫到原本的資料夾，請讓程式使用環境變數 CC_AGENT_PROGRAM_DIR 裡的路徑。','The program left something beside itself, or it cannot be told whether it did. Its own folder has not changed: each run has a folder of its own. This one was not deleted but moved to the place below, where everything lies under its original full path. Take out what you want to keep, then delete it yourself. To write to the program\'s own folder, have the program use the path in the environment variable CC_AGENT_PROGRAM_DIR.'];
+const COMMAND_LOST=['程式刪除了自己旁邊的下面這些，但它原本的資料夾沒有跟著改：每次執行都用一個自己的資料夾，刪掉的只是裡面的連結或複本。要改到原本的資料夾，請讓程式使用環境變數 CC_AGENT_PROGRAM_DIR 裡的路徑。','The program deleted what is listed below beside itself, but its own folder has not changed: each run has a folder of its own, and only the links or the copy in it were deleted. To change the program\'s own folder, have the program use the path in the environment variable CC_AGENT_PROGRAM_DIR.'];
 function runCommandAgent(c,g,m){
- const kept=c.command,zh=ownerLanguage(c.owner)==='zh-TW'?0:1,read=commandReadDirs(c);
- if(read.leftOut.length)kept.leftOut=read.leftOut;else delete kept.leftOut;
+ const kept=c.command,zh=ownerLanguage(c.owner)==='zh-TW'?0:1;
  m.delivery='delivered';m.deliveredAt=new Date().toISOString();save(c);
+ // First everything beneath its folders, while the service goes on; then the program once more, and
+ // the copy of what an admin approved (commandCopy.js), which is what is started. still() is asked
+ // again right before and after that, so that a change is said at once.
+ const {folder,program}=commandSetting(),ask=()=>walkAsk([...new Set([folder||path.dirname(program),...(state.agentSettings?.commandAgent?.runs?.trees||[])])]),asked=ask();
+ // Where the folder of a run is kept, what the program deleted in it, or that it stays.
+ const ends=({odd,lost,kept:left,stuck})=>{
+  const all=[...new Set([...odd,...lost])];if(!all.length&&!left&&!stuck||!ownerIsActiveAdmin(c.owner))return;
+  const names=all.length?'\n'+all.slice(0,5).map(n=>n.slice(0,1000)).join(', ').replace(/\p{C}/gu,'?')+(all.length>5?` (+${all.length-5})`:''):'';
+  add(c,'system',stuck?problemText(volumeProblem({kind:'stuck',at:stuck}),zh):(left?COMMAND_KEPT[zh]+'\n'+left:COMMAND_LOST[zh])+names,{notice:stuck?'command-copy':left?'command-kept':'command-lost'});save(c);
+ };
+ let copy;
+ const begin=r=>{
+ let go,read,why,moved;
+ try{
+  why=walkProblem(r);
+  if(!why){go=commandProgram(c.owner);read=commandReadDirs(c);if(JSON.stringify(ask())!==JSON.stringify(asked)||JSON.stringify(go.trees)!==JSON.stringify(asked.dirs))throw error(MOVING,409);}
+ }catch(e){go=null;moved=e.message===MOVING;console.error(`command agent ${c.id} not run: ${e.message}`);}
+ if(why||!go)return told({ok:false,why:why?'folders':moved?'moved':'refused',detail:problemText(why,zh),info:{}});
+ if(read.leftOut.length)kept.leftOut=read.leftOut;else delete kept.leftOut;
  // The agents' allowlist, not the service's environment: none of its secrets reach the program.
- const env={...agentEnv(),PATH:commandPath()};for(const k of ['TMUX','TMUX_PANE','TMUX_TMPDIR'])delete env[k];
- commandAgent.run({id:c.id,program:commandProgram(c.owner),conversation:c.id+'-'+kept.thread,resume:kept.continue,text:(m.replyPreview?'> '+m.replyPreview+'\n\n':'')+m.text,env,cwd:require('node:os').homedir(),readDirs:read.dirs},r=>{
+ // And where the program really is, since it is started from another folder; Python writes no cache of a
+ // module beside the copy, where each run would leave one.
+ const env={...agentEnv(),PATH:commandPath(),CC_AGENT_PROGRAM_DIR:path.dirname(go.program),PYTHONDONTWRITEBYTECODE:'1'};for(const k of ['TMUX','TMUX_PANE','TMUX_TMPDIR'])delete env[k];
+ copy=commandCopies.make(go.program,state.agentSettings.commandAgent.approved.hash,folder,true,c.id);
+ // Folders of this agent's earlier runs that could not be moved then, or had to stay a while, and were ended
+ // since. One that cannot be saved is taken out again, and is said at a later message.
+ commandCopies.moved(told=>{const n=c.messages.length;try{ends(told);}catch(e){c.messages.length=n;throw e;}},id=>id===c.id);
+ // No chat but that agent's is told; when it is deleted, or not known, the log is.
+ commandCopies.moved(told=>console.error('command agent notice for no agent there is:',JSON.stringify(told)),id=>!id||!unreadOwners.size&&!state.conversations.some(o=>o.id===id&&!gone(o)));
+ if(copy.problem){console.error(`command agent ${c.id} not run: ${copy.problem.kind} ${copy.problem.detail||copy.problem.at}`);return told({ok:false,...(copy.problem.kind==='moved'?{why:'refused'}:{why:'folders',detail:problemText(volumeProblem(copy.problem),zh)}),info:{}});}
+ // The run is told as it went. Its folder is ended once nothing of the run writes in it any more; then it is
+ // said, once, where it is kept, when the program left something in it or something of the run would not end,
+ // or that it can be neither taken away nor moved (no other is made while it lies there, commandCopy.js).
+ const over=(gone,ran)=>ends(copy.end(gone,ran));
+ commandAgent.run({id:c.id,program:copy.file,still:()=>go.still()&&copy.still(),started:copy.started,conversation:c.id+'-'+kept.thread,resume:kept.continue,text:(m.replyPreview?'> '+m.replyPreview+'\n\n':'')+m.text,env,cwd:require('node:os').homedir(),readDirs:read.dirs,cleared:over,leftover:pids=>{
+  add(c,'system',[`程式停不下來，還在執行（PID ${pids.join('、')}），所以占著一個名額，這個 Agent 也不能再送訊息。暫停或啟動這個 Agent 會再試著結束它；但它如果已經換成別的程序，CC Agent 就不會再動它，請自己在這台電腦上確認後結束它。`,`The program could not be ended and is still running (PID ${pids.join(', ')}), so it keeps one of the places and this agent takes no message. Pausing or starting this agent tries to end it again, but not once other processes have taken its place: then check them and end them on this computer yourself.`][zh],{notice:'command-left'});save(c);
+ }},told);
+ };
+ // Whatever fails before the program is started: the copy is ended, and the agent takes messages again.
+ commandAgent.hold(c.id,signal=>commandFolders.look(asked,signal),r=>{try{begin(r);}catch(e){
+  console.error(`command agent ${c.id} not run: ${e.message}`);if(commandAgent.isRunning(c.id))return;
+  try{if(copy?.end)ends(copy.end(true,false));}finally{told({ok:false,why:'refused',info:{}});}
+ }},()=>told({ok:false,why:'stopped',info:{}}));
+ function told(r){
   // Stopped, paused, deleted, or its owner no longer an admin: nothing of it is shown or kept.
   if(r.why==='stopped'||g.phase!=='busy'||!ownerIsActiveAdmin(c.owner))return;
   if(r.info.continue)kept.continue=r.info.continue;
   if(r.info.notes)kept.notes=r.info.notes;else delete kept.notes;
-  const failed=!r.ok&&COMMAND_FAILED[r.why][zh]+(r.why==='exit'?(zh?` (${r.code}).`:`（${r.code}）。`):'')+(r.detail&&r.why!=='timeout'?'\n'+r.detail:'');
+  const failed=!r.ok&&COMMAND_FAILED[r.why][zh]+(['timeout','output'].includes(r.why)?(r.left?['但停不下來。','and could not be stopped.']:['已經停止。','and was stopped.'])[zh]:'')+(r.why==='exit'?(zh?` (${r.code}).`:`（${r.code}）。`):'')+(r.detail&&r.why!=='timeout'?'\n'+r.detail:'');
   m.delivery=r.ok?'completed':'unanswered';g.phase='ready';
   add(c,'assistant',failed||r.reply+(r.cut?['\n\n（回覆太長，後面的內容沒有顯示。）','\n\n(The reply was too long; the rest is not shown.)'][zh]:''),{inReplyTo:m.id,notifyPending:true,...(r.ok?{final:true}:{commandFailed:true})});
   save(c);
- });
+ }
 }
 // A new conversation for the program: the next message carries another id and nothing to go on from.
 function restartCommand(c){
@@ -1682,7 +1816,7 @@ function newThread(c,words,program=c.command.program){
 function newProgram(c,program){
  if(c.command.program!==program)newThread(c,['指令型 Agent 換了程式，所以開始新的一串。新的程式不會拿到先前的內容。','Command agents run another program now, so a new thread has started. The new program gets nothing from the earlier one.'],program);
 }
-function commandView(c){const {program,...shown}=c.command;return {enabled:commandSetting().enabled,...shown};}
+function commandView(c){const {program,...shown}=c.command,left=commandAgent.leftovers(c.id);return {enabled:commandSetting().enabled,...shown,...(left.length?{left}:{})};}
 // How many recent messages a handoff carries, and whether one by hand asks first
 // (issue #9): one setting, which an automatic handoff follows too. lazy: the new
 // session starts with the first message that reaches it, not at the handoff, so the
@@ -4538,27 +4672,63 @@ function monitorSample(now=Date.now()){
  monitor.sample(agents);return agents;
 }
 setInterval(()=>{try{monitorSample();}catch{}},60_000).unref();
-function getPreferences(owner){return {claudeModels:{admin:claudeModels.current().admin,member:claudeModels.current().member},groupsTab:groupsTabOn(),adminTab:adminTabOn(),...(platform.isWin?{scopedAgents:false}:{}),wrapUp:wrapUpSettings(ownerLanguage(owner)),archiveRetentionDays:archiveRetentionDays(),checklistRetentionDays:checklistRetentionDays(),uploadMaxMb:uploadMaxMb(),uploadChoicesMb:attachments.UPLOAD_CHOICES_MB,navOrder:navOrder(),navHidden:navHidden(),phoneNavOrder:phoneNavOrder(),phoneNavCount:phoneNavCount(),compactThreshold:state.agentSettings?.compactThreshold??5,handoff:handoffSetting(),subagents:subagentDefault(),autoCompact:autoCompactDefault(),autoCompactPresets:AUTO_COMPACT_PRESETS,terminalSwitch:state.agentSettings?.terminalSwitch===true,openView:state.agentSettings?.openView==='terminal'?'terminal':'chat',terminalTheme:state.agentSettings?.terminalTheme==='cc-agent'?'cc-agent':'computer',shellTabs:shellTabsOn(),directLink:directLinkOn(),transcriptSwitch:state.agentSettings?.transcriptSwitch===true,commandAgent:{...commandSetting(),available:!platform.isWin}};}
-// What an admin sets for command agents, whole: {enabled, program}, each left out unchanged.
+function getPreferences(owner){return {claudeModels:{admin:claudeModels.current().admin,member:claudeModels.current().member},groupsTab:groupsTabOn(),adminTab:adminTabOn(),...(platform.isWin?{scopedAgents:false}:{}),wrapUp:wrapUpSettings(ownerLanguage(owner)),archiveRetentionDays:archiveRetentionDays(),checklistRetentionDays:checklistRetentionDays(),uploadMaxMb:uploadMaxMb(),uploadChoicesMb:attachments.UPLOAD_CHOICES_MB,navOrder:navOrder(),navHidden:navHidden(),phoneNavOrder:phoneNavOrder(),phoneNavCount:phoneNavCount(),compactThreshold:state.agentSettings?.compactThreshold??5,handoff:handoffSetting(),subagents:subagentDefault(),autoCompact:autoCompactDefault(),autoCompactPresets:AUTO_COMPACT_PRESETS,terminalSwitch:state.agentSettings?.terminalSwitch===true,openView:state.agentSettings?.openView==='terminal'?'terminal':'chat',terminalTheme:state.agentSettings?.terminalTheme==='cc-agent'?'cc-agent':'computer',shellTabs:shellTabsOn(),directLink:directLinkOn(),transcriptSwitch:state.agentSettings?.transcriptSwitch===true,commandAgent:{...commandSetting(),...commandConfirm(),available:!platform.isWin}};}
+// What an admin sets for command agents, whole: {enabled, program, folder}, each left out unchanged.
+// folder, the program's project folder, goes with the program it was named for; '' is the
+// program's own folder.
 // Switched on alone, it comes with the program the page showed (shown): not another one named
-// meanwhile. Off is never refused for that.
-function commandCheck(input){
- if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['enabled','program','shown'].includes(k)))throw error('指令型 Agent 的設定格式不正確');
- if(platform.isWin)throw error('這台伺服器（Windows）不支援指令型 Agent。');
- const now=commandSetting(),enabled=input.enabled??now.enabled;let program=now.program,runs=state.agentSettings?.commandAgent?.runs;
+// meanwhile. Off is never refused for that. Naming a program, the same one again too, approves what
+// is in it now (approved); nothing else does.
+// found(ask,seen): what the walk through its folders said, made before (savePreferences). Without one
+// nothing is named or switched on.
+function commandCheck(input,found=()=>({})){
+ if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['enabled','program','folder','shown'].includes(k)))throw error('指令型 Agent 的設定格式不正確');
+ if(platform.isWin)throw error('CC Agent 在 Windows 上不支援指令型 Agent，要在 macOS 或 Linux 上執行 CC Agent 才能使用。');
+ const now=commandSetting(),enabled=input.enabled??now.enabled,
+  full=(v,say)=>{const s=typeof v==='string'?v.trim():null;if(s===null||s.length>400||/[\p{C}\p{Zl}\p{Zp}]/u.test(s)||s&&!path.isAbsolute(s))throw error(say);return s;};
+ // Last of all, whether the copy that every run starts can be made (commandCopy.js).
+ const walked=seen=>{
+  const why=problemText(walkProblem(found(walkAsk(seen.trees),seen)));if(why)throw error(why);
+  const {problem,end}=commandCopies.make(program,seen.hash,folder||undefined,false);if(problem)throw error(['moved','content'].includes(problem.kind)?MOVING:problemText(volumeProblem(problem)));const {stuck}=end(true,false);if(stuck)throw error(problemText(volumeProblem({kind:'stuck',at:stuck})));
+ };
+ let {program,folder=''}=now,{runs,approved}=state.agentSettings?.commandAgent||{};
  if(typeof enabled!=='boolean')throw error('指令型 Agent 必須是開或關');
  if(input.enabled===true&&input.program===undefined&&program&&input.shown!==program)throw error('程式已經換成另一支，請確認後再打開。',409);
  if(input.program!==undefined){
-  program=typeof input.program==='string'?input.program.trim():null;
-  if(program===null||program.length>400||/[\p{C}\p{Zl}\p{Zp}]/u.test(program)||program&&!path.isAbsolute(program))throw error('請填入程式的完整路徑，不含參數。');
-  runs=undefined;
-  if(program){const seen=lookAtProgram(program);if(seen.problem)throw error(seen.problem);({runs}=seen);program=fs.realpathSync.native(program);}
+  program=full(input.program,'請填入程式的完整路徑，不含參數。');try{program=program&&runtimeTools.realpath(program);}catch{/* said below */}
+  runs=approved=undefined;if(program!==now.program)folder='';
  }
+ if(input.folder!==undefined){
+  folder=full(input.folder,'請填入專案資料夾的完整路徑。');try{folder=folder&&runtimeTools.realpath(folder);}catch{/* said below */}
+  if(folder&&!program)throw error('請先填入要執行的程式，再填它的專案資料夾。');
+ }
+ if(program&&input.program!==undefined){const seen=lookAtProgram(program,folder);if(seen.problem)throw error(seen.problem);walked(seen);({runs}=seen);approved={file:program,hash:seen.hash};}
+ // The content and the interpreter stay those there were when the program was named.
+ else if(input.folder!==undefined&&program){const problem=commandProgramProblem(program,folder);if(problem)throw error(problem);}
  if(enabled&&!program)throw error('請先填入要執行的程式，再打開指令型 Agent。');
- if(enabled&&input.program===undefined){const seen=lookAtProgram(program);if(seen.problem||!sameRuns(seen.runs))throw error(seen.problem||RUNS_CHANGED);}
- return {enabled,program,...(runs?{runs}:{})};
+ if(enabled&&input.program===undefined){const seen=lookAtProgram(program,folder),why=seen.problem||notNamed(seen);if(why)throw error(why);walked(seen);}
+ return {enabled,program,...(program&&folder?{folder}:{}),...(runs?{runs}:{}),...(approved?{approved}:{})};
 }
-function setPreferences(owner,{groupsTab,adminTab,shellTabs,compactThreshold,handoff,subagents,autoCompact,terminalSwitch,openView,terminalTheme,transcriptSwitch,archiveRetentionDays:retention,checklistRetentionDays:listRetention,uploadMaxMb:uploadMb,wrapUp,navOrder:nav,phoneNavOrder:phoneNav,phoneNavCount:phoneCount,navHidden:hidden,directLink,activity,commandAgent:command,...rest}={}){let shellTabsWarning='';
+// The same for a page: when a program is named or switched on, the walk through its folders is made
+// first, while the service goes on. What was asked for is what there was then, so nothing is saved
+// when the program has changed since; and the latest request counts, so one that is still waiting is
+// not applied after a later one.
+let commandTurn=0;
+async function savePreferences(owner,input){
+ let first=null;const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+ if(input?.commandAgent!==undefined)try{commandCheck(input.commandAgent,(ask,seen)=>{first={ask,seen};throw error('');});}catch{/* said below */}
+ if(!first)return setPreferences(owner,input);
+ const turn=++commandTurn,said=await commandFolders.look(first.ask);
+ // The walk may take a moment: still an admin's to change?
+ if(!ownerIsActiveAdmin(owner))throw error('Admin only',403);
+ if(turn!==commandTurn)throw error('檢查的時候，指令型 Agent 的設定又有新的變更。以後來的為準，這次的沒有套用。請看過現在的設定，需要的話再試一次。',409);
+ return setPreferences(owner,input,(ask,seen)=>{
+  if(!first.seen.still()||!same(seen,first.seen))throw error('檢查的時候，程式變動了，所以設定沒有改。請看過程式的內容，再指定一次。',409);
+  if(!same(ask,first.ask))throw error('檢查的時候，Agent 可以使用的資料夾變動了，所以設定沒有改。請再試一次。',409);
+  return said;
+ });
+}
+function setPreferences(owner,{groupsTab,adminTab,shellTabs,compactThreshold,handoff,subagents,autoCompact,terminalSwitch,openView,terminalTheme,transcriptSwitch,archiveRetentionDays:retention,checklistRetentionDays:listRetention,uploadMaxMb:uploadMb,wrapUp,navOrder:nav,phoneNavOrder:phoneNav,phoneNavCount:phoneCount,navHidden:hidden,directLink,activity,commandAgent:command,...rest}={},found){let shellTabsWarning='';
  // Unsupported settings are refused, never ignored.
  if(Object.keys(rest).length)throw error('不支援的設定：'+Object.keys(rest).join(', '));
  if(groupsTab===undefined&&adminTab===undefined&&shellTabs===undefined&&directLink===undefined&&activity===undefined&&command===undefined&&hidden===undefined&&listRetention===undefined&&uploadMb===undefined&&nav===undefined&&phoneNav===undefined&&phoneCount===undefined&&compactThreshold===undefined&&handoff===undefined&&subagents===undefined&&autoCompact===undefined&&terminalSwitch===undefined&&openView===undefined&&terminalTheme===undefined&&transcriptSwitch===undefined&&retention===undefined&&wrapUp===undefined)throw error('沒有要更新的設定');
@@ -4594,7 +4764,7 @@ function setPreferences(owner,{groupsTab,adminTab,shellTabs,compactThreshold,han
  for(const on of [groupsTab,adminTab])if(on!==undefined&&typeof on!=='boolean')throw error('獨立選項頁設定必須是開或關');
  if(directLink!==undefined&&typeof directLink!=='boolean')throw error('直連設定必須是開或關');
  if(activity!==undefined&&typeof activity!=='boolean')throw error('使用時段的記錄必須是開或關');
- const checkedCommand=command!==undefined?commandCheck(command):undefined;
+ const checkedCommand=command!==undefined?commandCheck(command,found):undefined;
  const checkedSubagents=subagents!==undefined?subagentCheck(subagents):undefined;
  if(autoCompact!==undefined)autoCompactCheck(autoCompact);
  if(handoff!==undefined){
@@ -4646,7 +4816,7 @@ function setPreferences(owner,{groupsTab,adminTab,shellTabs,compactThreshold,han
  // and is said.
  let commandLeft;
  if(checkedCommand){
-  const before=state.agentSettings,was=commandSetting(),{enabled,program}=checkedCommand;state.agentSettings={...before,commandAgent:checkedCommand};
+  const before=state.agentSettings,was=commandSetting(),{enabled,program,folder}=checkedCommand;state.agentSettings={...before,commandAgent:checkedCommand};commandTurn++;
   try{saveSettings();}catch(e){state.agentSettings=before;throw e;}
   const left=[];
   for(const c of state.conversations.filter(c=>c.mode==='command'))try{
@@ -4654,7 +4824,7 @@ function setPreferences(owner,{groupsTab,adminTab,shellTabs,compactThreshold,han
    if(program)newProgram(c,program);
   }catch(e){left.push(c);console.error(`command agent ${c.id} not stopped: ${e.message}`);}
   if(left.length)commandLeft=left.map(c=>c.title||'');
-  try{require('./services/audit').audit({action:'command-agent',by:owner,from:was,to:{enabled,program},...(left.length?{left:left.map(c=>c.id)}:{})});}catch(e){console.error('command agent audit:',e.message);}
+  try{require('./services/audit').audit({action:'command-agent',by:owner,from:was,to:{enabled,program,...(folder?{folder}:{})},...(command.program!==undefined&&checkedCommand.approved?{approved:checkedCommand.approved.hash}:{}),...(left.length?{left:left.map(c=>c.id)}:{})});}catch(e){console.error('command agent audit:',e.message);}
  }
  if(groupsTab!==undefined)state.agentSettings={...state.agentSettings,groupsTab};
  if(adminTab!==undefined)state.agentSettings={...state.agentSettings,adminTab};
@@ -5777,7 +5947,7 @@ try{reconcileGrants();}catch(e){console.error('granted reports:',e.message);}
 // attachments.thumbsDirectory, the next time the file list shows them.
 function dropOldThumbs(){for(const c of state.conversations){try{const old=path.join(attachments.directory(stateRoot,c),'thumbs');if(fs.lstatSync(old).isDirectory())fs.rmSync(old,{recursive:true,force:true});}catch{}}}
 try{dropOldThumbs();}catch(e){console.error('old stills:',e.message);}
-module.exports={countUsage,usageTable,usageOpen:usageTimes.open,usageClose:usageTimes.close,usageKept:usageTimes.kept,usageTurns:usageTimes.turns,sendByAdmin,startStopped,createOwn,mayManage,adminView,agentOfAnyone,noteAdminView,noteAdminControl,templateList,saveTemplate,deleteTemplate,openTemplates,provision,provisionNewAccount,scopeWaits,MAX_SELF_MADE,LIMIT_LOOKS_MS,pollLost,resendUnreceived,monitorSample,DELIVERY_CHECK_MS,uploadMaxMb,uploadMaxBytes,shellTabsOn,directLinkOn,ownerIsActiveAdmin,restartByOwner,processesGone,channelOff,CHANNEL_OFF_GAP_MS,conversationFiles,removeSentFile,withoutPaths,shells,TERMINAL_KEEP_DAYS,attachTerminalFile,terminalFileAccess,mirrorTerminal,followSessionModel,claudeLimits,diagnosticReports:diagnostics,pendingDiagnosticNotifications:()=>diagnostics.pending(),markDiagnosticsNotified:ids=>{diagnostics.markNotified(ids);},CHECKLIST_RETENTION_CHOICES,checklistRetentionDays,loginShutdown:signal=>claudeLogin.shutdown(signal),loginView:()=>claudeLogin.view(),loginStart:()=>claudeLogin.start(),loginCode:text=>claudeLogin.code(text),loginCancel,loginResend,loginFailed,loginProven,reviveSilentChannels,peerLinkDigest,peerExchange,peerKey,peerLink,peerConfig,peerWidens,setPeerConfig,peerDraft,peerView,relaunchMarked,tmuxSocket,subagentList,runLimitResumes,runWrapUps,setWrapUp,mentionsFor,commandInGroup,groupList,reorderGroups,groupFor,groupView,createGroup,updateGroup,removeGroup,updateGroupChecklist,sendToGroup,searchGroup,groupRequestStatus,deliverGroups,chooseTerminalOption,updateChecklist:(c,data,by)=>{const r=checklists.apply(c,data,by);save(c);return r;},syncAllRelays,scopeSettled,syncRelays,chaseReplies,RELAY_WAIT_MS,scheduleCheckList,schedulesFor,addSchedule,approveSchedule,updateSchedule,removeSchedule,rejectSchedule,runSchedules,runScheduleNow,testSchedule,SCHEDULE_WAIT_MS,pendingScheduleNotifications,markScheduleNotified,searchMessages,runCommand,commandsFor,setThreshold,setSubagents,applyAgentSubagents,applySubagentDefault,subagentEnv,setAutoCompact,applyAgentAutoCompact,profileRestartNeeds,applyAgentRestart,applyAutoCompactDefault,autoCompactEnv,AUTO_COMPACT_PRESETS,listPreferences,setListPreferences,setAvatar,clearAvatar,avatarLocation,AVATAR_MAX_BYTES,clearFullAccessFor,pendingReportNotifications,markReportsNotified,markReportsQueuing,markReportsDelivered,archiveFor,setAccessFor,accessReports:()=>reports.list().map(reportView),accessReport:id=>{const r=reports.get(id);if(!r)throw error('找不到這張報告單',404);return reportView(r);},resolvedFolder,decideReport,grantFromReport,dismissNotNeeded,dismissFormerlySelfResolved,grantAccess,reconcile,reconnect,purgeOwner,sweepRetention,stopAgentsOf,bridgeActions:()=>[...BRIDGE_ACTIONS],archivedList,restoreArchived,keepArchived,purgeArchived,archiveRetentionDays,RETENTION_MAX_DAYS,UNSENT_ATTACHMENT_HOURS,STALE_MS,STARTUP_SLOW_MS,STARTUP_LIMIT_MS,messageTranscript,importHistory,interrupt,sendNow,restartCommand,stopCommandRuns:commandAgent.stopAll,killCommandRuns:commandAgent.killAll,markViewing,markAllRead,isViewing,attachableFolders,MESSAGE_PAGE,updateProfile,reorder,pendingNotifications,getPreferences,setPreferences,decidePermission,confirmWorkspace,confirmChannel,compact,stateRoot,create,get,list,publicView,launch,stop,send,rotate,bridge,byToken,active,save,error};
+module.exports={savePreferences,countUsage,usageTable,usageOpen:usageTimes.open,usageClose:usageTimes.close,usageKept:usageTimes.kept,usageTurns:usageTimes.turns,sendByAdmin,startStopped,createOwn,mayManage,adminView,agentOfAnyone,noteAdminView,noteAdminControl,templateList,saveTemplate,deleteTemplate,openTemplates,provision,provisionNewAccount,scopeWaits,MAX_SELF_MADE,LIMIT_LOOKS_MS,pollLost,resendUnreceived,monitorSample,DELIVERY_CHECK_MS,uploadMaxMb,uploadMaxBytes,shellTabsOn,directLinkOn,ownerIsActiveAdmin,restartByOwner,processesGone,channelOff,CHANNEL_OFF_GAP_MS,conversationFiles,removeSentFile,withoutPaths,shells,TERMINAL_KEEP_DAYS,attachTerminalFile,terminalFileAccess,mirrorTerminal,followSessionModel,claudeLimits,diagnosticReports:diagnostics,pendingDiagnosticNotifications:()=>diagnostics.pending(),markDiagnosticsNotified:ids=>{diagnostics.markNotified(ids);},CHECKLIST_RETENTION_CHOICES,checklistRetentionDays,loginShutdown:signal=>claudeLogin.shutdown(signal),loginView:()=>claudeLogin.view(),loginStart:()=>claudeLogin.start(),loginCode:text=>claudeLogin.code(text),loginCancel,loginResend,loginFailed,loginProven,reviveSilentChannels,peerLinkDigest,peerExchange,peerKey,peerLink,peerConfig,peerWidens,setPeerConfig,peerDraft,peerView,relaunchMarked,tmuxSocket,subagentList,runLimitResumes,runWrapUps,setWrapUp,mentionsFor,commandInGroup,groupList,reorderGroups,groupFor,groupView,createGroup,updateGroup,removeGroup,updateGroupChecklist,sendToGroup,searchGroup,groupRequestStatus,deliverGroups,chooseTerminalOption,updateChecklist:(c,data,by)=>{const r=checklists.apply(c,data,by);save(c);return r;},syncAllRelays,scopeSettled,syncRelays,chaseReplies,RELAY_WAIT_MS,scheduleCheckList,schedulesFor,addSchedule,approveSchedule,updateSchedule,removeSchedule,rejectSchedule,runSchedules,runScheduleNow,testSchedule,SCHEDULE_WAIT_MS,pendingScheduleNotifications,markScheduleNotified,searchMessages,runCommand,commandsFor,setThreshold,setSubagents,applyAgentSubagents,applySubagentDefault,subagentEnv,setAutoCompact,applyAgentAutoCompact,profileRestartNeeds,applyAgentRestart,applyAutoCompactDefault,autoCompactEnv,AUTO_COMPACT_PRESETS,listPreferences,setListPreferences,setAvatar,clearAvatar,avatarLocation,AVATAR_MAX_BYTES,clearFullAccessFor,pendingReportNotifications,markReportsNotified,markReportsQueuing,markReportsDelivered,archiveFor,setAccessFor,accessReports:()=>reports.list().map(reportView),accessReport:id=>{const r=reports.get(id);if(!r)throw error('找不到這張報告單',404);return reportView(r);},resolvedFolder,decideReport,grantFromReport,dismissNotNeeded,dismissFormerlySelfResolved,grantAccess,reconcile,reconnect,purgeOwner,sweepRetention,stopAgentsOf,bridgeActions:()=>[...BRIDGE_ACTIONS],archivedList,restoreArchived,keepArchived,purgeArchived,archiveRetentionDays,RETENTION_MAX_DAYS,UNSENT_ATTACHMENT_HOURS,STALE_MS,STARTUP_SLOW_MS,STARTUP_LIMIT_MS,messageTranscript,importHistory,interrupt,sendNow,restartCommand,stopCommandRuns:commandAgent.stopAll,killCommandRuns:commandAgent.killAll,markViewing,markAllRead,isViewing,attachableFolders,MESSAGE_PAGE,updateProfile,reorder,pendingNotifications,getPreferences,setPreferences,decidePermission,confirmWorkspace,confirmChannel,compact,stateRoot,create,get,list,publicView,launch,stop,send,rotate,bridge,byToken,active,save,error};
 
 // Account deletion checks the agents an account actually has running.
 module.exports.lifecycleInventory=async()=>({sources:[{provider:"claude",providerLabel:"Claude Code",ok:true}],schedules:state.conversations.filter(c=>!['stopped','error'].includes(active(c).phase)).map(c=>({id:c.id,ownerUserId:c.owner,provider:"claude",status:active(c).phase,running:active(c).phase==="busy"}))});

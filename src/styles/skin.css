@@ -854,6 +854,9 @@ img[src$="/sources/anthropic-native.svg"] {
    field tall enough to read them in. */
 .dialog.wrap-up-dialog {--f7-dialog-width:min(560px,calc(100vw - 32px));}
 .dialog.wrap-up-dialog textarea.dialog-input {width:100%;box-sizing:border-box;height:min(300px,40vh);padding:8px 10px;line-height:1.5;resize:none;text-align:left;}
+/* What an admin has to know before a program is approved: on a low screen it scrolls. */
+.dialog.command-approve {--f7-dialog-width:min(480px,calc(100vw - 32px));}
+.dialog.command-approve .dialog-text {max-height:calc(100vh - 190px);overflow-y:auto;overflow-wrap:anywhere;text-align:left;}
 .dialog.handoff-dialog {--f7-dialog-width:min(400px,calc(100vw - 32px));}
 .dialog.handoff-dialog .handoff-fields {display:flex;flex-direction:column;gap:12px;margin-top:12px;text-align:left;}
 .dialog.handoff-dialog .handoff-error {color:var(--f7-theme-color-error,#ff3b30);font-size:14px;min-height:0;}

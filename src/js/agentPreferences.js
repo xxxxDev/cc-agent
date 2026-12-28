@@ -28,8 +28,8 @@ export const transcriptSwitch = ref(false);
 export const archiveRetentionDays = ref(null);
 // Days a checklist whose every item is done is kept after its last change, or null for never.
 export const checklistRetentionDays = ref(null);
-// Command agents (server/commandAgent.js): the switch, the one program they run, and whether this
-// computer can have them at all.
+// Command agents (server/commandAgent.js): the switch, the one program they run, whether this
+// computer can have them at all, and why the program has to be confirmed again ('old', 'changed').
 export const commandAgent = ref({enabled: false, program: '', available: true});
 // The largest file the page may send (an admin's choice): bytes for every signed-in page,
 // from /agent-list; the admin page's choice in MB and the choices it offers.

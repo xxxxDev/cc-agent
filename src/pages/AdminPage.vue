@@ -20,8 +20,12 @@
       <f7-list-item link no-chevron class="subagent-row" :title="ct('子代理模型與 Effort')" :after="subagentLabel(subagents)" @click.prevent="editSubagentDefault"><template #media><f7-icon f7="person_2"/></template></f7-list-item>
       <f7-list-item link no-chevron class="archive-retention" :title="ct('Agent 刪除')" :after="retentionLabel(archiveRetentionDays)" @click.prevent="openDropdown('retention',$event)"><template #media><f7-icon f7="trash"/></template></f7-list-item>
       <!-- Command agents (server/commandAgent.js): off until an admin names a program and switches them on. -->
-      <f7-list-item class="command-switch" :title="ct('指令型 Agent')" :footer="ct(commandAgent.available?'平常不執行，收到訊息時才執行下面那支程式一次。程式以這台電腦擁有者的身分在沙盒外執行，碰得到擁有者碰得到的一切；只有管理員能建立和使用。':'這台伺服器（Windows）不支援指令型 Agent。')"><template #media><f7-icon f7="bolt"/></template><template v-if="commandAgent.available" #after><label class="toggle"><input type="checkbox" :aria-label="ct('指令型 Agent')" :checked="commandAgent.enabled" @change="saveCommandAgent({enabled:$event.target.checked,shown:commandAgent.program},$event)"/><span class="toggle-icon"></span></label></template></f7-list-item>
+      <f7-list-item class="command-switch" :title="ct('指令型 Agent')" :footer="ct(commandAgent.available?'平常不執行，收到訊息時才執行下面那支程式一次。程式以這台電腦擁有者的身分在沙盒外執行，碰得到擁有者碰得到的一切；只有管理員能建立和使用。':'CC Agent 在 Windows 上不支援指令型 Agent，要在 macOS 或 Linux 上執行 CC Agent 才能使用。')"><template #media><f7-icon f7="bolt"/></template><template v-if="commandAgent.available" #after><label class="toggle"><input type="checkbox" :aria-label="ct('指令型 Agent')" :checked="commandAgent.enabled" @change="saveCommandAgent({enabled:$event.target.checked,shown:commandAgent.program},$event)"/><span class="toggle-icon"></span></label></template></f7-list-item>
       <f7-list-item v-if="commandAgent.available" link no-chevron class="command-program" :title="ct('指令型 Agent 的程式')" :footer="commandAgent.program||ct('尚未設定')" @click.prevent="editCommandProgram"><template #media><f7-icon f7="doc_text"/></template></f7-list-item>
+      <!-- What is in it is not what an admin named: not run until confirmed (agentStore.js commandConfirm). -->
+      <f7-list-item v-if="commandAgent.available&&commandAgent.program&&commandAgent.confirm" link no-chevron class="command-program command-confirm" :title="ct('需要重新確認程式')" :footer="ct(commandAgent.confirm==='old'?'較早的版本沒有記下程式的內容，確認之前不會執行。':'程式或它的直譯器和指定時的不一樣了，確認之前不會執行。')" @click.prevent="confirmCommandProgram"><template #media><f7-icon f7="exclamationmark_triangle"/></template></f7-list-item>
+      <f7-list-item v-if="commandAgent.available&&commandAgent.program" link no-chevron class="command-program command-folder" :title="ct('程式的專案資料夾')" :footer="commandAgent.folder||ct('未設定，只保護程式所在的資料夾')" @click.prevent="editCommandFolder"><template #media><f7-icon f7="folder"/></template></f7-list-item>
+      <f7-list-item v-if="commandAgent.available" class="command-supported" :footer="ct('支援條件：程式、直譯器、專案資料夾和 CC Agent 的資料資料夾都在這台電腦自己的磁碟上，而且磁碟會認擁有者；程式最多 256 MB；這些資料夾沒有從別的掛載位置或網路分享開放給 Agent。每次執行的是核對過的複本，放在只給那一次用的資料夾裡，程式旁邊的東西在那裡都是連結。所以程式要搜尋或列出自己的資料夾、使用 git 這類版本控制，或在自己旁邊新增、取代、刪除檔案，都必須改用環境變數 CC_AGENT_PROGRAM_DIR 裡的路徑，否則會找不到檔案，寫的東西也不會進到原本的資料夾。程式另外載入的套件、設定和其他程式不會檢查，由你管理。')"/>
     </f7-list>
 
     <f7-block-title>{{ t('sectionHandoff') }}</f7-block-title>
@@ -158,7 +162,19 @@ async function saveCommandAgent(patch,event){
  catch(e){await loadAgentPreferences().catch(()=>{});if(event)event.target.checked=commandAgent.value.enabled;f7.dialog.alert(ct(e.message)||t('settingsFailed'));}
 }
 function editCommandProgram(){
- f7.dialog.prompt(ct('程式的完整路徑，不含參數。訊息從標準輸入交給它，它印出來的就是回覆；寫法見 docs/COMMAND-AGENTS.md。'),ct('指令型 Agent 的程式'),value=>saveCommandAgent({program:String(value||'').trim()}),()=>{},commandAgent.value.program);
+ f7.dialog.prompt(ct('程式的完整路徑，不含參數。訊息從標準輸入交給它，它印出來的就是回覆；寫法見 docs/COMMAND-AGENTS.md。'),ct('指令型 Agent 的程式'),value=>{const program=String(value||'').trim();if(program)approveProgram(program,ct('指令型 Agent 的程式'));else saveCommandAgent({program});},()=>{},commandAgent.value.program);
+}
+// Naming the same program again is what approves what is in it now.
+function confirmCommandProgram(){approveProgram(commandAgent.value.program,ct('需要重新確認程式'));}
+// Before every yes to a program: that it runs as a copy in another place, and what that changes for it.
+function approveProgram(program,title){
+ f7.dialog.create({title,cssClass:'command-approve',destroyOnClose:true,
+  text:escapeHtml(ct('請先確認這支程式和它的直譯器現在的內容沒問題。按「確定」就是同意執行現在的內容；之後再變，要再確認一次：')+'\n'+program+'\n\n'+ct('每次執行的是核准過的複本，放在 CC Agent 的資料資料夾裡，程式旁邊的東西在那裡都是連結。在那裡搜尋可能漏掉檔案，卻仍然回報成功；改寫連結指到的檔案，會改到原本的檔案。搜尋、git、共用的鎖和要長久保存的檔案，請讓程式改用環境變數 CC_AGENT_PROGRAM_DIR 裡的路徑，那是它原本的資料夾。執行後留在複本旁邊的檔案會移到 CC Agent 資料資料夾裡的 command-kept，不會自動刪除，要由管理員清理，否則會一直占用磁碟。維護程式的工具請避開 CC Agent 的資料資料夾，也不要把兩者放在同一個資料夾裡一起換掉。範例見 docs/COMMAND-AGENTS.zh-TW.md。')),
+  buttons:[{text:ct('取消')},{text:ct('確定'),strong:true,onClick:()=>saveCommandAgent({program})}]}).open();
+}
+// Around the program, for one that loads more than what is beside or beneath it: no agent may write in it.
+function editCommandFolder(){
+ f7.dialog.prompt(ct('程式會載入自己資料夾以外的檔案時，請填入包含這些檔案和程式的資料夾，要填完整路徑。Agent 不能寫入這個資料夾和它底下的地方。留白就是程式所在的資料夾。'),ct('程式的專案資料夾'),value=>saveCommandAgent({folder:String(value||'').trim()}),()=>{},commandAgent.value.folder||'');
 }
 // Stay awake with the lid closed: the Mac's pmset disablesleep, read and set by the service.
 const macSleep=ref(null),macSleepBusy=ref(false);

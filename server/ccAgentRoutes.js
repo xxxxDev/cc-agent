@@ -146,7 +146,7 @@ app.get('/api/schedule-checks',...scheduleRoutes,adminOnly,(req,res)=>res.json({
 app.post('/api/schedules/:id/test',...scheduleRoutes,adminOnly,async(req,res,next)=>{try{res.json({result:await agents.testSchedule(req.params.id)});}catch(e){next(e);}});
 app.delete('/api/schedules/:id',...scheduleRoutes,adminOnly,(req,res,next)=>{try{scheduleAudit(req,'delete',agents.removeSchedule(req.params.id));res.json({ok:true});}catch(e){next(e);}});
 app.patch('/api/agent-list',(req,res,next)=>{try{res.json(agents.setListPreferences(req.userId,req.body));}catch(e){next(e);}});
-app.patch('/api/preferences',(req,res,next)=>{try{res.json(agents.setPreferences(req.userId,req.body));}catch(e){next(e);}});
+app.patch('/api/preferences',async(req,res,next)=>{try{res.json(await agents.savePreferences(req.userId,req.body));}catch(e){next(e);}});
 // The admin page's subagent setting put into effect now on the agents it lists (still pending only).
 app.post('/api/preferences/subagents-apply',(req,res,next)=>{try{res.json(agents.applySubagentDefault(req.body?.ids));}catch(e){next(e);}});
 // The same for the admin page's auto-compact timing (issue #12): the admin's own agents only.
