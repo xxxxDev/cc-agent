@@ -23,6 +23,8 @@ const allowed=(role,member,admin)=>role==='admin'?admin:member;
 const SUCCESSORS={'claude-opus-5':'claude-opus-5-6','claude-sonnet-5':'claude-sonnet-5-6'};
 const successor=model=>SUCCESSORS[model]||model;
 function profile(c={}){return {title:c.title||'',description:c.description||'',memory:c.memory||'',model:successor(c.model)||claudeModels.sonnet(),effort:c.effort||'high',access:agentAccess.of(c)};}
+// An agent's name is one line: it goes into lists, notices and a script's comment.
+const oneLine=title=>typeof title==='string'&&!/[\p{Cc}\p{Zl}\p{Zp}]/u.test(title.trim());
 // Model ids are data passed to native Claude, never a provider or launch command.
 const isClaude=model=>typeof model==='string'&&/^claude-[a-z0-9][a-z0-9.-]{0,80}$/.test(model);
 // What an agent runs when its saved model is not a Claude model: the newest Opus.
@@ -40,6 +42,7 @@ function validate(input={},base={},callerRole){
   p.access=next;
  }
  for(const [key,max] of [['title',80],['description',4000],['memory',20000]]){if(typeof p[key]!=='string'||p[key].length>max)throw Object.assign(new Error(`${key}: maximum ${max} characters`),{status:400});}
+ if(input.title!==undefined&&!oneLine(input.title))throw Object.assign(new Error('Agent name: no line breaks or control characters'),{status:400});
  p.title=p.title.trim();if(!p.title)throw Object.assign(new Error('Agent name is required'),{status:400});
  // The setting already on the agent always stays selectable, so an admin-only
  // choice does not trap its owner: a demoted admin can still rename or edit the
@@ -49,5 +52,5 @@ function validate(input={},base={},callerRole){
  if(!models.includes(p.model)||!efforts.includes(p.effort))throw Object.assign(new Error('Invalid model or effort'),{status:400});
  return p;
 }
-module.exports={profile,validate,successor,fit,EFFORTS,ADMIN_EFFORTS,
+module.exports={oneLine,profile,validate,successor,fit,EFFORTS,ADMIN_EFFORTS,
  get MODELS(){return claudeModels.current().member;},get ADMIN_MODELS(){return claudeModels.current().admin;},get KEPT_MODELS(){return claudeModels.current().kept;},get DEFAULT_MODEL(){return claudeModels.sonnet();}};

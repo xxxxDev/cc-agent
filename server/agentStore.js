@@ -1231,7 +1231,7 @@ function send(c,text,key,attachmentIds=[],extra={}) {
  const m=add(c,'user',text.trim(),{requestId:key,delivery:'queued',...(files.length?{attachments:files}:{}),...extra});
  // The placeholder title becomes the first message, for an agent an admin made
  // untitled; one an earlier build made from a template (templateId) keeps its name.
- if(c.title==='新的對話'&&!c.templateId)c.title=(text.trim()||files[0]?.name||'新的對話').slice(0,28);
+ if(c.title==='新的對話'&&!c.templateId)c.title=([text,files[0]?.name].map(s=>String(s||'').replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu,' ').trim()).find(Boolean)||'新的對話').slice(0,28);
  // Starting stays starting: the channel's poll hands the queue over once it is ready.
  if(g.ready||!woke)g.phase='busy';save(c);
  if(c.mode==='demo')setTimeout(()=>{if(active(c)!==g||g.phase!=='busy')return; m.delivery='completed';add(c,'assistant','【模擬回覆，未呼叫 Claude】\n已收到：'+m.text+'\n\n此模式可測試登入隔離、聊天保存與交接流程。已保存記憶：'+(c.memory||'尚無'));g.phase='ready';g.heartbeat=Date.now();save(c);},450);

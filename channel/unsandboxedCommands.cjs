@@ -184,9 +184,11 @@ const sh = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 // since running in its own folder would put those files beside its code.
 function wrapper(run, { home, tmp, execPath = process.execPath, label = '', workspace = '' }) {
   const PATH = [path.dirname(execPath), '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(':');
+  // A line break in an agent's name would end the comment and start a command.
+  const plain = (v) => String(v).replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ');
   return [
     '#!/bin/sh',
-    `# Written by CC Agent at launch${label ? ` (${label})` : ''}: runs ${run.program} outside the sandbox, in its own`,
+    `# Written by CC Agent at launch${label ? ` (${plain(label)})` : ''}: runs ${plain(run.program)} outside the sandbox, in its own`,
     '# folder, with a cleared environment. Changes here are overwritten at the next launch.',
     ...(run.args ? [] : ['[ "$#" -eq 0 ] || { echo "This program takes no arguments." >&2; exit 2; }']),
     `cd ${sh(run.folder)} || exit 1`,
