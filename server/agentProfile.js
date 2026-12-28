@@ -45,7 +45,7 @@ function successorFor(c){
  }catch{return c.model;}
 }
 const NONE_LEFT={'claude-opus-5':'你的角色目前沒有可用的 Opus 模型，請改選其他模型，或聯絡管理員。','claude-sonnet-5':'你的角色目前沒有可用的 Sonnet 模型，請改選其他模型，或聯絡管理員。'};
-function profile(c={}){return {title:c.title||'',description:c.description||'',memory:c.memory||'',model:successorFor(c)||claudeModels.sonnet(),effort:c.effort||'high',access:agentAccess.of(c)};}
+function profile(c={}){return {title:c.title===undefined?'':storedName(c.title),description:c.description||'',memory:c.memory||'',model:successorFor(c)||claudeModels.sonnet(),effort:c.effort||'high',access:agentAccess.of(c)};}
 // Model ids are data passed to native Claude, never a provider or launch command.
 const isClaude=model=>typeof model==='string'&&/^claude-[a-z0-9][a-z0-9.-]{0,80}$/.test(model);
 // What an agent runs when its saved model is not a Claude model: the newest Opus. Given
@@ -56,12 +56,23 @@ function fit(model){return isClaude(model)?model:claudeModels.opus();}
 // name taken from a message, or stored before this was checked.
 const BREAKS=/[\p{Cc}\p{Zl}\p{Zp}]+/gu;
 const oneLine=value=>String(value||'').replace(BREAKS,' ').trim();
+// A name as it was stored before names were checked, wherever it is read: one line, what is past
+// the limit cut off and marked, and a nameless agent called what a new one is.
+const NAME_MAX=80,UNNAMED='新的對話';
+function storedName(value){
+ const line=oneLine(value);if(line.length<=NAME_MAX)return line||UNNAMED;
+ let kept='';for(const ch of line){if((kept+ch).length>=NAME_MAX)break;kept+=ch;}
+ return kept.trimEnd()+'…';
+}
+// The name an agent has, sent back as it is stored or as it is read. A longer one that is only cut
+// to the same is a new name.
+const sameName=(value,stored)=>typeof value==='string'&&!!oneLine(value)&&[oneLine(stored),storedName(stored)].includes(oneLine(value));
 function titleOf(value){
  const refuse=message=>{throw Object.assign(new Error(message),{status:400});};
  if(typeof value!=='string')refuse('Agent name must be text');
  const title=value.trim();
- if(!title)refuse('Agent name is required');
- if(title.length>80)refuse('title: maximum 80 characters');
+ if(!title)refuse('請輸入 Agent 名稱，不能空白');
+ if(title.length>NAME_MAX)refuse('Agent 名稱最多 80 個字元，請縮短');
  if(title!==title.replace(BREAKS,' '))refuse('名稱只能有一行，不能有換行或控制字元');
  return title;
 }
@@ -76,12 +87,14 @@ function validate(input={},base={},callerRole,limits=null){
  p.model=input.model===undefined?fit(p.model):within(input.model,m=>models.includes(m))||(input.model===base.model?was.model:null);
  // What an agent can reach is an admin's to set, or its maker's within their role's limit.
  // A member's client sends the profile back whole, so an unchanged scope is fine; a
- // different one is refused.
- if(input.access!==undefined){
+ // different one is refused. One that cannot be used (agentAccess.broken) is compared and kept as
+ // it is written.
+ const unusable=agentAccess.broken(base).length>0;if(unusable)p.access=agentAccess.shown(base);
+ if(input.access!==undefined&&!(unusable&&agentAccess.asWritten(input.access,base))){
   const notTheirs=()=>Object.assign(new Error('Only an admin can change what an agent can reach'),{status:403}),beyondRole=()=>Object.assign(new Error('這超出你的角色允許的範圍。'),{status:403,code:'ROLE_SCOPE'});
   if(callerRole!=='admin'&&agentAccess.beyond(input.access,limits?.scope,p.access))throw limits?beyondRole():notTheirs();
   let next=agentAccess.normalize(input.access);
-  if(!agentAccess.same(next,p.access)&&callerRole!=='admin'){
+  if((unusable||!agentAccess.same(next,p.access))&&callerRole!=='admin'){
    if(!limits)throw notTheirs();
    // Kept in the role's own spelling of each folder, which is where it really is.
    const lost=[];next=agentAccess.capped(next,limits.scope,base.accessAdded,lost);
@@ -89,12 +102,12 @@ function validate(input={},base={},callerRole,limits=null){
   }
   p.access=next;
  }
- p.title=titleOf(p.title);
+ p.title=base.title!==undefined&&sameName(p.title,base.title)?storedName(base.title):titleOf(p.title);
  for(const [key,max] of [['description',4000],['memory',20000]]){if(typeof p[key]!=='string'||p[key].length>max)throw Object.assign(new Error(`${key}: maximum ${max} characters`),{status:400});}
  if(p.model===null&&Object.hasOwn(NONE_LEFT,input.model))throw Object.assign(new Error(NONE_LEFT[input.model]),{status:400,code:'MODEL_UNAVAILABLE'});
  const efforts=allowed(callerRole,EFFORTS,ADMIN_EFFORTS).concat(base.effort?[base.effort]:[]);
  if(!models.includes(p.model)||!efforts.includes(p.effort))throw Object.assign(new Error('Invalid model or effort'),{status:400});
  return p;
 }
-module.exports={profile,validate,titleOf,oneLine,successorFor,fit,EFFORTS,ADMIN_EFFORTS,
+module.exports={profile,validate,titleOf,oneLine,storedName,successorFor,fit,EFFORTS,ADMIN_EFFORTS,
  get MODELS(){return claudeModels.current().member;},get ADMIN_MODELS(){return claudeModels.current().admin;},get KEPT_MODELS(){return claudeModels.current().kept;},get DEFAULT_MODEL(){return claudeModels.sonnet();}};

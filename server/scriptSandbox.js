@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
+const runtimeTools = require('../channel/runtimeTools.cjs');
 
 // Background scripts: an agent proposes a
 // script, the owner approves that exact file, and the scheduler runs it with
@@ -138,9 +139,9 @@ function prepare(options) {
   }
   if (st.isSymbolicLink() || !st.isDirectory()) throw argError('stateDir must be a directory, not a symlink');
 
-  const realScript = fs.realpathSync(scriptFile);
-  const realState = fs.realpathSync(stateDir);
-  const home = fs.realpathSync(os.homedir());
+  const realScript = runtimeTools.plain(fs.realpathSync(scriptFile));
+  const realState = runtimeTools.plain(fs.realpathSync(stateDir));
+  const home = runtimeTools.plain(fs.realpathSync(os.homedir()));
   // A script that can rewrite its own frozen copy would run unapproved code next time.
   if (isAtOrUnder(realScript, realState)) throw argError('scriptFile must not be inside stateDir');
   if (realState === '/' || isAtOrUnder(home, realState)) throw argError('stateDir is too broad');

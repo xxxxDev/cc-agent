@@ -79,7 +79,7 @@ const OUTSIDE_HOME_DENY=['/Volumes','/Users','/private/tmp','/Library/LaunchDaem
 // people's conversations readable to a scoped agent's shell.
 // The agent's own workspace, attachments and reference folders inside them stay readable through
 // allowRead, which reopens a path under a denied one.
-const dataRoots=(Array.isArray(config.dataRoots)?config.dataRoots:[]).filter(p=>typeof p==='string'&&path.isAbsolute(p));
+const dataRoots=(Array.isArray(config.dataRoots)?config.dataRoots:[]).filter(p=>typeof p==='string'&&path.isAbsolute(p)).map(runtimeTools.plain);
 // Its own temp folder, and a git config of its own, so git neither reads the owner's
 // ~/.gitconfig nor dies on it. How Claude Code gives sandboxed commands a temp folder
 // (read from 2.1.301): TMPDIR=<CLAUDE_CODE_TMPDIR>/claude-<uid>, TMPPREFIX=<that>/zsh

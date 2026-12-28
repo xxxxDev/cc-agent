@@ -103,7 +103,9 @@ function saveSettings() { writeJson(settingsFile, state.agentSettings || {}); }
  const moved=new Set();
  for(const c of state.conversations){const next=agentProfile.successorFor(c);if(c.model&&next!==c.model){c.model=next;c.profileVersion=(c.profileVersion||0)+1;moved.add(c.owner);}
   // A name stored with a line break (an untitled agent took its first message whole) becomes one line.
-  const title=agentProfile.oneLine(c.title);if(title!==(c.title||'')){c.title=title||'新的對話';moved.add(c.owner);}}
+  const title=agentProfile.storedName(c.title);if(title!==c.title){c.title=title;moved.add(c.owner);}
+  // What an admin added is kept as the scope names it (agentAccess.capped).
+  if(c.accessAdded)c.accessAdded=agentAccess.byOrdinaryName(c.accessAdded);}
  // Not written (a full disk, say): what is in memory holds, and the next save writes it.
  for(const owner of moved){try{save(owner);}catch(e){console.error(`conversations of ${owner} not written at start: ${e.message}`);}}
 }
@@ -303,7 +305,7 @@ function publicView(c,full=false,window) {
  const preview=String(lastMessage?.text||lastMessage?.attachments?.map(f=>f.name).join(', ')||'').replace(/\s+/g,' ').trim();
  // outsideChat: open to outside people now or before (outsideTaken), so the admin's
  // 交給 agent never offers it another person's diagnostic report.
- return {preview:Array.from(preview).slice(0,500).join('')+(Array.from(preview).length>500?'…':''),activeAt:lastMessage?.at||c.createdAt||null,id:c.id,...profile,...modelView(c),profileVersion:c.profileVersion||0,sessionModel:g.model||null,sessionEffort:g.effort||null,mode:c.mode,createdAt:c.createdAt,updatedAt:c.updatedAt,generation:c.generation,compactCount:g.compacts,threshold:c.threshold,thresholdOwn:!!c.thresholdOwn,wrapUp:c.wrapUpOff!==true,peerLink:peerView(c),outsideChat:outsideTaken(c),...(c.selfMade?{selfMade:true}:{}),phase:alive&&busyElsewhere(c,g,work)?'busy':g.phase,catching:!!(alive&&work.catching),background:work.background,compacting:!!(g.manualCompact||g.compacting),compactingSince:(g.manualCompact||g.compacting)&&g.compactSince?new Date(g.compactSince).toISOString():null,compactPercent:(g.manualCompact||g.compacting)&&Number.isFinite(g.compactPercent)?g.compactPercent:null,connected:alive&&g.ready,tmux:g.tmux,sessionId:g.sessionId,pendingRotation:c.pendingRotation,checklists:c.checklists||[],avatar:c.avatar?'/api/conversations/'+c.id+'/avatar?v='+c.avatar.version:null,listGroup:c.listGroup||null,lastError:g.lastError||'',unread:unreadCount(c),toolPolicy:g.toolPolicy||'legacy',terminalPrompt:alive&&prompts.get(c.id)?.session===g.sessionId?(({key,title,body,options,selected,hint,since})=>({key,title,body,options,selected,hint,since}))(prompts.get(c.id)):null,permissions:permissions.pending(g),dormant:!!(g.dormant&&g.phase==='stopped'),...(full?{handoffSetting:handoffSetting(),subagents:c.subagents?subagentClean(c.subagents):null,subagentDefault:subagentDefault(),subagentsApply:subagentsApply(c),subagentPending:subagentPending(c),subagentWaiting:!!c.relaunchOnStart&&subagentPending(c),autoCompactOwn:autoCompactOwn(c),autoCompact:autoCompactOwn(c)?autoCompactValue(c.autoCompact.window):null,autoCompactDefault:autoCompactDefault(),autoCompactEffective:autoCompactSetting(c),autoCompactApply:autoCompactApply(c),autoCompactPending:autoCompactPending(c),autoCompactWaiting:!!c.relaunchOnStart&&autoCompactPending(c),memory:c.memory,adminViews:adminViewsOf(c),...messageWindow(c,window),runs:c.runs.map(({token,seen,permissions,...x})=>x),usage:transcript.usage(stateRoot,c),progress:transcript.progress(stateRoot,c),...(c.mode==='command'?{command:commandView(c)}:{}),waitingNow:alive&&ownerIsActiveAdmin(c.owner)?waitingInTerminal(c,g):[],terminalFiles:terminalFileAccess(c),contextUsage:c.mode==='claude'?contextUsage.view({dir:controlDir(c,g),alive,launchedAt:g.launchedAt,autoCompact:g.autoCompactEnv?.CLAUDE_CODE_AUTO_COMPACT_WINDOW}):null}:{})};
+ return {preview:Array.from(preview).slice(0,500).join('')+(Array.from(preview).length>500?'…':''),activeAt:lastMessage?.at||c.createdAt||null,id:c.id,...profile,access:agentAccess.shown(c),...modelView(c),profileVersion:c.profileVersion||0,sessionModel:g.model||null,sessionEffort:g.effort||null,mode:c.mode,createdAt:c.createdAt,updatedAt:c.updatedAt,generation:c.generation,compactCount:g.compacts,threshold:c.threshold,thresholdOwn:!!c.thresholdOwn,wrapUp:c.wrapUpOff!==true,peerLink:peerView(c),outsideChat:outsideTaken(c),...(c.selfMade?{selfMade:true}:{}),phase:alive&&busyElsewhere(c,g,work)?'busy':g.phase,catching:!!(alive&&work.catching),background:work.background,compacting:!!(g.manualCompact||g.compacting),compactingSince:(g.manualCompact||g.compacting)&&g.compactSince?new Date(g.compactSince).toISOString():null,compactPercent:(g.manualCompact||g.compacting)&&Number.isFinite(g.compactPercent)?g.compactPercent:null,connected:alive&&g.ready,tmux:g.tmux,sessionId:g.sessionId,pendingRotation:c.pendingRotation,checklists:c.checklists||[],avatar:c.avatar?'/api/conversations/'+c.id+'/avatar?v='+c.avatar.version:null,listGroup:c.listGroup||null,lastError:g.lastError||'',unread:unreadCount(c),toolPolicy:g.toolPolicy||'legacy',terminalPrompt:alive&&prompts.get(c.id)?.session===g.sessionId?(({key,title,body,options,selected,hint,since})=>({key,title,body,options,selected,hint,since}))(prompts.get(c.id)):null,permissions:permissions.pending(g),dormant:!!(g.dormant&&g.phase==='stopped'),...(full?{handoffSetting:handoffSetting(),subagents:c.subagents?subagentClean(c.subagents):null,subagentDefault:subagentDefault(),subagentsApply:subagentsApply(c),subagentPending:subagentPending(c),subagentWaiting:!!c.relaunchOnStart&&subagentPending(c),autoCompactOwn:autoCompactOwn(c),autoCompact:autoCompactOwn(c)?autoCompactValue(c.autoCompact.window):null,autoCompactDefault:autoCompactDefault(),autoCompactEffective:autoCompactSetting(c),autoCompactApply:autoCompactApply(c),autoCompactPending:autoCompactPending(c),autoCompactWaiting:!!c.relaunchOnStart&&autoCompactPending(c),memory:c.memory,adminViews:adminViewsOf(c),...messageWindow(c,window),runs:c.runs.map(({token,seen,permissions,...x})=>x),usage:transcript.usage(stateRoot,c),progress:transcript.progress(stateRoot,c),...(c.mode==='command'?{command:commandView(c)}:{}),waitingNow:alive&&ownerIsActiveAdmin(c.owner)?waitingInTerminal(c,g):[],terminalFiles:terminalFileAccess(c),contextUsage:c.mode==='claude'?contextUsage.view({dir:controlDir(c,g),alive,launchedAt:g.launchedAt,autoCompact:g.autoCompactEnv?.CLAUDE_CODE_AUTO_COMPACT_WINDOW}):null}:{})};
 }
 // What an admin sees of a member's agent (ccAgentRoutes, admin-view): its conversation and
 // whether it runs, named here one by one; nothing of its terminal, prompts or settings.
@@ -406,7 +408,7 @@ const mayManage=c=>!!c.selfMade&&!!roles.forAccount(c.owner)?.create;
 // an admin alone makes agents from.
 const MAX_TEMPLATES=50;
 const templateFiles=require('./templateFiles').create({stateRoot});
-const templates=()=>(Array.isArray(state.agentSettings?.agentTemplates)?state.agentSettings.agentTemplates:[]).map(t=>({files:[],roles:[],version:0,...t,access:agentAccess.of(t)}));
+const templates=()=>(Array.isArray(state.agentSettings?.agentTemplates)?state.agentSettings.agentTemplates:[]).map(t=>({files:[],roles:[],version:0,...t,access:agentAccess.shown(t)}));
 const templateFor=id=>{const t=templates().find(t=>t.id===id);if(!t)throw error('這個範本已經不在了。',404);return t;};
 const madeFrom=t=>state.conversations.filter(c=>!c.archived&&c.templateId===t.id);
 const templateView=({filesDir,...t})=>({...t,agents:madeFrom(t).length});
@@ -420,7 +422,9 @@ function saveTemplate(id,input={}){
  const p=agentProfile.validate({title:input.title,description:input.description??'',memory:input.memory??'',model:input.model,effort:input.effort,access:input.access??{}},now||{},'admin');
  // Folders are kept by where they really are, as a role's are (services/roles.js).
  const real=list=>[...new Set((list||[]).map(f=>runtimeTools.located(agentAccess.absolute(f))))];
- const access=agentAccess.normalize({...p.access,allow:real(p.access.allow),readOnly:real(p.access.readOnly),exclude:real(p.access.exclude)});
+ // One that cannot be used stays as it is while something else is saved; no agent is made from it (provision).
+ const kept=!!now&&agentAccess.broken(now).length>0&&agentAccess.asWritten(p.access,now);
+ const access=kept?now.access:agentAccess.normalize({...p.access,allow:real(p.access.allow),readOnly:real(p.access.readOnly),exclude:real(p.access.exclude)});
  // A role deleted since goes with the next save; one that never was is refused.
  const [inside,around]=agentAccess.nested(access)||[];
  if(inside)throw error('範本的一個資料夾在它可以寫入的另一個裡面，請改成彼此不重疊的資料夾：\n'+inside+'\n'+around,400);
@@ -428,12 +432,12 @@ function saveTemplate(id,input={}){
  if(!Array.isArray(input.roles??[])||(input.roles||[]).some(r=>!there(r)&&!now?.roles.includes(r)))throw error('這個角色已經不在了。',400);
  const open=[...new Set((input.roles||[]).filter(there))];
  if(beyondScope(access)&&(autoProvision||open.length))throw error('有完整權限或沙盒外程式的範本，只能由管理員自己建立 Agent，不能自動建立，也不能開放給角色。',400);
- assertProgramsSafe(null,access);
+ if(!kept)assertProgramsSafe(null,access);
  const t={id:now?.id||randomUUID(),version:(now?.version||0)+1,title:p.title,description:p.description,memory:p.memory,model:p.model,effort:p.effort,access,autoProvision,roles:open};
- const kept=templateFiles.take(t.id,input.files??[],state.conversations.filter(o=>!gone(o)).flatMap(o=>heldScope(o).allow||[]).map(expandHome));
- Object.assign(t,{files:kept.files,...(kept.dir?{filesDir:kept.dir}:{})});
- try{setTemplates(now?all.map(x=>x.id===t.id?t:x):[...all,t]);}catch(e){if(kept.dir)templateFiles.drop(kept.dir);throw e;}
- templateFiles.clear(t.id,kept.dir);
+ const files=templateFiles.take(t.id,input.files??[],state.conversations.filter(o=>!gone(o)).flatMap(o=>heldScope(o).allow||[]).map(expandHome));
+ Object.assign(t,{files:files.files,...(files.dir?{filesDir:files.dir}:{})});
+ try{setTemplates(now?all.map(x=>x.id===t.id?t:x):[...all,t]);}catch(e){if(files.dir)templateFiles.drop(files.dir);throw e;}
+ templateFiles.clear(t.id,files.dir);
  return templateView(t);
 }
 function setTemplates(list){const before=state.agentSettings;state.agentSettings={...before,agentTemplates:list};try{saveSettings();}catch(e){state.agentSettings=before;throw e;}}
@@ -452,7 +456,7 @@ function openTemplates(owner){
 // where the template had it (accessBy 'template', scopeOf).
 function provision(owner,templateId,{own=false}={}){
  const t=templateFor(templateId);assertAgentsOn(owner);
- const moved=[...t.access.allow,...(t.access.readOnly||[])].filter(f=>runtimeTools.located(agentAccess.absolute(f))!==f);
+ const moved=[...new Set([...agentAccess.broken(t),...[...t.access.allow,...(t.access.readOnly||[])].filter(f=>runtimeTools.located(agentAccess.absolute(f))!==f)])];
  if(own){
   const mine=openTemplates(owner).find(x=>x.id===t.id);
   if(!mine)throw error('這個範本沒有開放給你的角色。',403);
@@ -461,7 +465,7 @@ function provision(owner,templateId,{own=false}={}){
   assertOwnSafe({owner},t.access,false);
   try{for(const f of t.access.allow)assertNotNested({owner},f,true);for(const f of t.access.readOnly||[])assertNotNested({owner},f,false);}catch{throw error('這個資料夾和另一個 Agent 的設定衝突，請聯絡 CC Agent 管理員。',400);}
  }
- if(moved.length)throw error('範本的資料夾已經不在保存時的位置，可能被換成連結。請檢查後重新保存範本：\n'+moved.join('\n'),409);
+ if(moved.length)throw error('範本的資料夾已經不在保存時的位置，可能被換成連結或檔案。請檢查後重新保存範本：\n'+moved.join('\n'),409);
  const c=create(owner,{title:t.title,description:t.description,memory:t.memory,model:t.model,effort:t.effort,access:t.access},'admin');
  c.templateId=t.id;if(own)Object.assign(c,{templateOwn:true,accessBy:'template'});
  save(c);
@@ -624,7 +628,8 @@ function scopeOf(c,limit){
 // session, or an earlier one of its, could not be ended (tmuxKillPending), still has what it started with, which is what
 // was saved. A deleted one counts only while its session may be there.
 const lingers=o=>o.runs.some(r=>r.tmuxKillPending);
-const heldScope=o=>counted(active(o).phase==='stopped'&&!lingers(o)?scopeOf(o):agentAccess.of(o),membersOwn(o));
+// Read entry by entry, so that one broken folder does not hide the others (agentAccess.entries).
+const heldScope=o=>{const a=agentAccess.entries(o);return counted(active(o).phase==='stopped'&&!lingers(o)?scopeOf(o,undefined,a):a,membersOwn(o));};
 // An excluded folder keeps the agent out of it, and stands between it and another agent's program
 // or read-only folder only where an admin set it: not on a scope its member set, who may name
 // a link to somewhere else as easily as the folder itself (writesInto looks at the admin's too).
@@ -697,7 +702,7 @@ function programFolders(c,next){
  const out=[];
  const add=(o,list)=>{for(const entry of list||[]){try{out.push({folder:unsandboxedCommands.parse(entry).folder,title:o?.title||null});}catch{}}};
  if(!next.full)add(null,next.unsandboxed);
- for(const o of state.conversations){if(o.id===c?.id)continue;const a=agentAccess.of(o);if(!a.full)add(o,a.unsandboxed);}
+ for(const o of state.conversations){if(o.id===c?.id)continue;const a=agentAccess.entries(o);if(!a.full)add(o,a.unsandboxed);}
  return out;
 }
 // Another agent, not deleted (gone), that may write into this folder or under it (writesInto):
@@ -774,7 +779,7 @@ function assertProgramsSafe(c,next,own=membersOwn(c)){
  // (restoreArchived checks again).
  for(const o of state.conversations){
   if(o.id===c?.id)continue;
-  const a=agentAccess.of(o);if(a.full||!a.unsandboxed?.length)continue;
+  const a=agentAccess.entries(o);if(a.full||!a.unsandboxed.length)continue;
   for(const entry of a.unsandboxed){const r=unsandboxedCommands.inspect(entry,{writable:[workspaceOf(o)]});if(!r.problem&&writesInto(next,r.dirs))throw error(`這個資料夾裡有 Agent「${o.title}」在沙盒外執行的程式（${unsandboxedCommands.toLine(entry)}），不能開放寫入。`,400);}
  }
  // Nor over another agent's read-only folder, which would then not be read-only.
@@ -819,6 +824,16 @@ function referenceInfo(c){
  if(entries.some(e=>!e.isFile()||e.name.startsWith('.')))return null;
  const files=entries.map(e=>e.name).sort();
  return files.length?{folder:referenceDir(c),files,note:'Reference files the administrator placed for this agent. Read them when relevant; they are read-only.'}:null;
+}
+// A stored scope with an entry that no longer passes gives the agent nothing but its own workspace
+// (agentAccess.of): said in its chat, once for the same entries.
+function scopeNotice(c){
+ const bad=agentAccess.broken(c);if(!bad.length){delete c.scopeUnusable;return;}
+ console.error(`scope of ${c.id} not used: ${bad.join(', ')}`);
+ const key=JSON.stringify(bad);if(c.scopeUnusable===key)return;c.scopeUnusable=key;
+ // Told to whoever may change it: its owner, or an admin where the owner may not.
+ const own=ownerIsActiveAdmin(c.owner)||mayManage(c);
+ add(c,'system',(ownerLanguage(c.owner)==='zh-TW'?'存取範圍裡有不能用的項目，所以這個 Agent 只用自己的工作區啟動，其他資料夾、網站和 MCP 也都沒有開放。'+(own?'請':'請管理員')+'在 Agent Profile 重新設定它的範圍，不要再放這些：':'Its scope holds something that cannot be used, so this agent started with its own workspace alone: its other folders, websites and MCP servers are not open either. '+(own?'Set':'Ask an admin to set')+' its scope again in Agent Profile, without:')+'\n'+bad.slice(0,5).join('\n'),{notice:'scope-unusable'});
 }
 function launch(c) {
  // Deleted is an admin's decision and only an admin's restore undoes it.
@@ -869,7 +884,7 @@ function launch(c) {
   for(const k of ['hookSeen','hookWaitFrom','hookSilentNoticed','hooksMissingNoticed','spoolUnsafeNoticed','claudeVersion'])delete g[k];
   // Heard from afresh: the hook's mark from an earlier start goes.
   try{fs.rmSync(path.join(spoolOf(c,g),scopeHooks.HEARD),{force:true});}catch{}
-  wakeScope(c,g);
+  wakeScope(c,g);scopeNotice(c);
   g.adminKnown=true;g.model=config.model;g.effort=config.effort;g.subagentEnv=config.subagentEnv||{};g.autoCompactEnv=config.autoCompactEnv||{};g.profileHash=null;g.toolPolicy='native-bypass';g.phase='starting';g.ready=false;g.lastError='';g.heartbeat=Date.now();g.startedAt=Date.now();g.launchedAt=Date.now();save(c);
  }catch(e){g.phase='error';g.lastError='tmux 啟動失敗：'+e.message;save(c);monitor.event('launch-failed',c,g,{error:String(e.message).slice(0,200)});throw error(g.lastError,500);}
 }
@@ -2160,8 +2175,8 @@ const escapeRe=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
 function socketAgentId(from){
  const m=/^uds:(\/[^\0]*)$/.exec(String(from));
  if(!m||m[1].split('/').includes('..'))return undefined;
- let real;try{real=fs.realpathSync.native(m[1]);}catch{return undefined;}
- let serverTmp=null;try{serverTmp=fs.realpathSync.native(require('node:os').tmpdir());}catch{}
+ let real;try{real=runtimeTools.realpath(m[1]);}catch{return undefined;}
+ let serverTmp=null;try{serverTmp=runtimeTools.realpath(require('node:os').tmpdir());}catch{}
  const folders=[`/private/tmp/cca-${platform.isWin?undefined:process.getuid()}/([0-9a-f]{8})-g\\d+`,'/private/tmp/cca-([0-9a-f]{8})-g\\d+',...(serverTmp?[`${escapeRe(serverTmp)}/cca-([0-9a-f]{8})-g\\d+`]:[])];
  for(const folder of folders){const hit=new RegExp(`^${folder}/cc-socks/${SOCKET_FILE}$`).exec(real);if(hit)return hit[1];}
  return undefined;
@@ -3842,7 +3857,8 @@ function archivedFor(id){const c=state.conversations.find(x=>x.id===id&&x.archiv
 function restoreArchived(id){const c=archivedFor(id);
  // A member has one agent of their own from a template at a time (provision).
  if(c.templateOwn&&state.conversations.some(o=>o.owner===c.owner&&!o.archived&&o.templateOwn&&o.templateId===c.templateId))throw error('這個帳號已經有一個由同一個範本建立的 Agent，請先刪除那一個再還原。',409);
- assertProgramsSafe(c,agentAccess.of(c));c.archived=false;c.pendingRotation=false;delete c.rotationDue;delete c.archivedAt;delete c.keepArchived;c.updatedAt=new Date().toISOString();save(c);return c;}
+ // Entry by entry: with one broken, the others come back with it once that one is right again.
+ assertProgramsSafe(c,agentAccess.entries(c));c.archived=false;c.pendingRotation=false;delete c.rotationDue;delete c.archivedAt;delete c.keepArchived;c.updatedAt=new Date().toISOString();save(c);return c;}
 // Purged now, from its page, instead of waiting for the setting: exactly what the sweep does to one that is due, and only
 // to one already deleted.
 function purgeArchived(id){
@@ -3879,7 +3895,7 @@ function updateProfile(c,input,callerRole){
  if(input.profileVersion!==(c.profileVersion||0))throw error('Agent profile changed. Reopen the profile and try again.',409);
  // A command agent has a name, a description and read-only folders; nothing else applies to it.
  if(c.mode==='command'&&Object.keys(input).some(k=>!['title','description','access','profileVersion'].includes(k)))throw error('指令型 Agent 沒有這個設定。',400);
- const member=callerRole!=='admin',scoped=p=>!agentAccess.same(p.access,agentAccess.of(c));
+ const member=callerRole!=='admin',unusable=agentAccess.broken(c).length>0,scoped=p=>unusable?!agentAccess.asWritten(p.access,c):!agentAccess.same(p.access,agentAccess.of(c));
  const p=agentProfile.validate(input,c,callerRole,member&&mayManage(c)?memberLimits(c.owner):null),changedModel=c.model!==p.model||c.effort!==p.effort||scoped(p);
  if(c.mode==='command'&&scoped(p))p.access=commandAccess(p.access);
  assertFullAccessGrant(c.owner,p.access,callerRole);
@@ -3899,6 +3915,8 @@ function updateProfile(c,input,callerRole){
  if([subs,ownCompact,threshold,input.wrapUp].some(v=>v!==undefined)&&callerRole!=='admin')throw error('Admin only',403);
  const was={subagents:JSON.stringify(c.subagents?subagentClean(c.subagents):null),autoCompact:JSON.stringify(c.autoCompact||null)};
  const rescoped=scoped(p);
+ // A scope that cannot be used stays as it is until somebody changes it.
+ if(unusable&&!rescoped)p.access=c.access;
  Object.assign(c,p);
  if(rescoped)scopeSetBy(c,callerRole);
  if(subs===null)delete c.subagents;else if(subs)c.subagents=subs;
@@ -3936,9 +3954,9 @@ function profileMessage(c,g,text){
 // account (or root) in a folder no one else can write, and outside anywhere an agent
 // can write: CC Agent's data, /tmp, or a folder granted to an agent.
 function launcherProblem(exe){
- // The native call returns the path as the volume has it: on a case-insensitive one a
+ // The path as the volume has it (runtimeTools.realpath): on a case-insensitive one a
  // path typed in another case would otherwise slip past the folders an agent can write.
- let real,st;try{real=fs.realpathSync.native(exe);st=fs.statSync(real);fs.accessSync(real,fs.constants.X_OK);}catch{return '找不到這個執行檔，或沒有執行權限';}
+ let real,st;try{real=runtimeTools.realpath(exe);st=fs.statSync(real);fs.accessSync(real,fs.constants.X_OK);}catch{return '找不到這個執行檔，或沒有執行權限';}
  if(!st.isFile())return '指令必須是一個執行檔';
  const uid=process.getuid?.(),folder=fs.statSync(path.dirname(real));
  if(platform.isWin?platform.othersCanChange(real):(uid!==undefined&&![uid,0].includes(st.uid))||(st.mode&0o022)||(folder.mode&0o022))return '指令的執行檔必須屬於這個服務的帳號，而且其他人不能修改';
@@ -3947,19 +3965,20 @@ function launcherProblem(exe){
 }
 // Somewhere an agent can write: CC Agent's data, /tmp, or a folder granted to an agent.
 function agentWritable(real){return agentPlaces().some(root=>real===root||real.startsWith(root+path.sep));}
+const realOf=p=>{try{return runtimeTools.realpath(p);}catch{return path.resolve(p);}};
 function agentPlaces(){
- const home=require('node:os').homedir(),real_=p=>{try{return fs.realpathSync.native(p);}catch{return path.resolve(p);}};
- return [stateRoot,'/tmp','/private/tmp',...(platform.isWin?[platform.tmpBase()]:[]),...state.conversations.filter(c=>!gone(c)).flatMap(c=>agentAccess.of(c).allow.map(a=>a.replace(/^~(?=$|\/)/,home)))].map(real_);
+ return [stateRoot,'/tmp','/private/tmp',...(platform.isWin?[platform.tmpBase()]:[]),...state.conversations.filter(c=>!gone(c)).flatMap(c=>agentAccess.entries(c).allow.map(expandHome))].map(realOf);
 }
 // A built-in check's arguments that name a file or folder may not point where an
 // agent writes: the tool would run what the agent put there.
 function checkArgumentProblem(arg){
  if(typeof arg!=='string'||!(/^[~/.]/.test(arg)||(platform.isWin&&/^(?:[a-z]:|\\)/i.test(arg))))return null;
- // The native call returns the path as the volume has it: on a case-insensitive one an
+ // The path as the volume has it (runtimeTools.realpath): on a case-insensitive one an
  // argument typed in another case would otherwise slip past agentWritable (the program
  // itself was already checked this way).
- let real;try{real=fs.realpathSync.native(arg.replace(/^~(?=$|\/)/,require('node:os').homedir()));}catch{return null;}
- return agentWritable(real)?'參數 '+arg+' 指向 agent 寫得到的地方':null;
+ let real;try{real=runtimeTools.realpath(arg.replace(/^~(?=$|\/)/,require('node:os').homedir()));}catch{if(!runtimeTools.untold(arg))return null;}
+ // One that does not say where it leads counts as if an agent wrote there.
+ return !real||agentWritable(real)?'參數 '+arg+' 指向 agent 寫得到的地方':null;
 }
 // One agent's own compact policy, or null to follow the setting again; the setting no longer overwrites an agent that has its
 // own. Changed during a reply, a handoff it now calls for waits for the reply to
@@ -4256,7 +4275,7 @@ function withoutPaths(text,files){
 function terminalTurnFiles(c,e){
  const dir=attachments.directory(stateRoot,c),out=[],used=new Set();
  // The folder as named and as the disk resolves it (on macOS /var is /private/var).
- let real=dir;try{real=fs.realpathSync.native(dir);}catch{}
+ let real=dir;try{real=runtimeTools.realpath(dir);}catch{}
  const sent=new Set(c.messages.flatMap(m=>(m.attachments||[]).map(a=>a.id)));
  const ID=/^([-a-f0-9]{36})(?:\.data)?(?:\.[A-Za-z0-9]{1,16})?$/;
  const own=p=>{const m=typeof p==='string'&&[dir,real].includes(path.dirname(p))?ID.exec(path.basename(p)):null;if(!m||sent.has(m[1])||used.has(m[1]))return null;try{const meta=attachments.location(stateRoot,c,m[1]).meta;used.add(meta.id);return {id:meta.id,name:meta.name,size:meta.size};}catch{return null;}};
@@ -4685,13 +4704,14 @@ function decidePermission(c,data){permissions.decide(active(c),data);save(c);}
 // it is in the home folder; as given when it is not there. Only shown (resolvedFolder).
 function realFolder(entry){
  try{
-  const real=fs.realpathSync.native(agentAccess.absolute(entry)),home=fs.realpathSync.native(homeOf());
+  const real=runtimeTools.realpath(agentAccess.absolute(entry)),home=runtimeTools.realpath(homeOf());
   return real===home||real.startsWith(home+'/')?'~'+real.slice(home.length):real;
  }catch{return entry;}
 }
 // Where a typed folder leads on disk, for the grant's confirmation to show when it differs: only
 // shown, the grant stores what was typed.
 function resolvedFolder(value){return realFolder(agentAccess.allowedFolder(value));}
+const SCOPE_UNUSABLE='存取範圍裡有不能用的項目，所以這次沒有開通，原本的範圍也沒有變更。請先在這個 Agent 的存取範圍裡改正或拿掉這些，再開通一次：';
 function planGrant(conversationId,{folder,website,readOnly,confirmRisky,privateSite}={},callerRole,report=null){
  if(callerRole!=='admin')throw error('Only an admin can change what an agent can reach',403);
  // What the auto-mode safety check blocked is not let through by a wider scope, and CC Agent's
@@ -4700,6 +4720,8 @@ function planGrant(conversationId,{folder,website,readOnly,confirmRisky,privateS
  const c=state.conversations.find(x=>x.id===conversationId&&!x.archived);
  if(!c)throw error('這個 Agent 已不存在或已封存',404);
  if(c.mode==='command')throw error(COMMAND_ACCESS,409);
+ // Added to what is left of a scope that cannot be used, the rest of it would be gone.
+ const bad=agentAccess.broken(c);if(bad.length)throw error(SCOPE_UNUSABLE+'\n'+bad.join('\n'),409);
  // Validated and normalised first, so the report records what was really granted.
  const typed=typeof folder==='string'&&folder.trim()?agentAccess.allowedFolder(folder):typeof website==='string'&&website.trim()?agentAccess.website(website):typeof readOnly==='string'&&readOnly.trim()?agentAccess.allowedFolder(readOnly):null;
  // Stored as granted (a link stays a link); the confirmation shows where it leads (resolvedFolder).
@@ -4789,7 +4811,7 @@ const reportsWritten=()=>reports.persistedUpTo(reports.changes());
 // button; the scope is already saved either way.
 // granted: what a grant adds to the scope, else the admin set all of it.
 function applyAccess(c,next,current=agentAccess.of(c),granted=null){
- if(agentAccess.same(next,current))return {changed:false,access:current};
+ if(!agentAccess.broken(c).length&&agentAccess.same(next,current))return {changed:false,access:current};
  const g=active(c);
  if(['busy','starting','handing-off'].includes(g.phase))throw error('這個 Agent 正在回覆或啟動中，請稍後再調整範圍。',409);
  assertProgramsSafe(c,next,granted?undefined:false);
@@ -4835,12 +4857,12 @@ function clearFullAccessFor(owner){
  for(const c of state.conversations.filter(x=>x.owner===owner)){
   // The shells this admin opened end with the role: only an admin may have them.
   try{shells.closeAll(c);}catch(e){console.error(`shells of ${c.id} at demotion: ${e.message}`);}
-  const wasFull=!!agentAccess.of(c).full,g=active(c);
+  const wasFull=!!agentAccess.shown(c).full,g=active(c);
   // A command agent is an active admin's alone: it stops and stays stopped (commandProgram).
   if(c.mode==='command'&&g.phase!=='stopped')try{stop(c);}catch(e){failed.push({id:c.id,title:c.title||''});console.error(`agent ${c.id} of a demoted account not stopped: ${e.message}`);}
   const running=c.mode==='claude'&&!c.archived&&!['stopped','error'].includes(g.phase);
   if(!wasFull&&!running)continue;
-  if(wasFull){const {full,...scope}=agentAccess.of(c);c.access=scope;c.profileVersion=(c.profileVersion||0)+1;c.updatedAt=new Date().toISOString();cleared+=1;}
+  if(wasFull){const {full,...scope}=agentAccess.shown(c);c.access=scope;c.profileVersion=(c.profileVersion||0)+1;c.updatedAt=new Date().toISOString();cleared+=1;}
   // A full-access one is stopped whatever its phase: a run in the error state can still
   // have Claude alive in bypass mode.
   if(c.mode==='claude'){try{stop(c);}catch(e){failed.push({id:c.id,title:c.title||''});console.error(`agent ${c.id} of a demoted account not stopped: ${e.message}`);}}
@@ -4933,9 +4955,9 @@ function importHistory(c){
 function attachableFolders(c){
  // Compared against a realpath, so the roots are resolved too: on macOS /var is a
  // link to /private/var, and an unresolved root would match nothing. Both sides as the
- // disk spells them (the native call, attachments.fromPaths): a root in another letter
+ // disk spells them (runtimeTools.realpath, as attachments.fromPaths does): a root in another letter
  // case would match nothing either.
- const real=value=>{try{return fs.realpathSync.native(value);}catch{return path.resolve(value);}};
+ const real=value=>{try{return runtimeTools.realpath(value);}catch{return path.resolve(value);}};
  const workspace=real(path.join(stateRoot,'workspaces',c.id));
  const denied=agentAccess.protectedRoots().map(real);
  // What its next launch would get (launchAccess): a full-access mark left on an agent

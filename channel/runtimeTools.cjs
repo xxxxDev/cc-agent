@@ -25,7 +25,7 @@ function resolveOnPath(name, value = process.env.PATH) {
     const candidate = path.join(dir, isWin ? name + '.exe' : name);
     try {
       fs.accessSync(candidate, fs.constants.X_OK);
-      const real = fs.realpathSync(candidate);
+      const real = plain(fs.realpathSync(candidate));
       if (fs.statSync(real).isFile()) return { entry: dir, path: candidate, real };
     } catch { /* not here */ }
   }
@@ -69,9 +69,9 @@ function treeOf(real, home) {
 }
 function toolRoots({ env = process.env, execPath = process.execPath, home = os.homedir() } = {}) {
   const roots = [];
-  const add = (dir) => { if (dir && path.isAbsolute(dir)) { const d = path.normalize(dir); if (!tooBroad(d, home)) roots.push(d); } };
-  const realHome = (() => { try { return fs.realpathSync(home); } catch { return home; } })();
-  try { const node = fs.realpathSync(execPath); add(prefixOf(node)); add(treeOf(node, realHome)); } catch { /* not resolvable */ }
+  const add = (dir) => { if (dir && path.isAbsolute(dir)) { const d = plain(path.normalize(dir)); if (!tooBroad(d, home)) roots.push(d); } };
+  const realHome = (() => { try { return plain(fs.realpathSync(home)); } catch { return home; } })();
+  try { const node = plain(fs.realpathSync(execPath)); add(prefixOf(node)); add(treeOf(node, realHome)); } catch { /* not resolvable */ }
   for (const name of PROGRAMS) {
     const found = resolveOnPath(name, env.PATH);
     if (!found) continue;
@@ -88,7 +88,7 @@ function toolRoots({ env = process.env, execPath = process.execPath, home = os.h
 // other tools' state).
 function toolReadRoots({ env = process.env, execPath = process.execPath, home = os.homedir() } = {}) {
   const roots = [];
-  const add = (dir) => { if (dir && path.isAbsolute(dir)) { const d = path.normalize(dir); if (!tooBroad(d, home)) roots.push(d); } };
+  const add = (dir) => { if (dir && path.isAbsolute(dir)) { const d = plain(path.normalize(dir)); if (!tooBroad(d, home)) roots.push(d); } };
   try { add(prefixOf(fs.realpathSync(execPath))); } catch { /* not resolvable */ }
   for (const name of PROGRAMS) {
     const found = resolveOnPath(name, env.PATH);
@@ -102,15 +102,39 @@ function toolReadRoots({ env = process.env, execPath = process.execPath, home = 
 // (CC_AGENT_PROTECTED_PATHS, absolute paths separated like PATH: colons, semicolons on Windows), e.g. another tool's
 // program or data folders. Relative or too-broad entries are ignored.
 function extraProtected({ env = process.env, home = os.homedir() } = {}) {
-  return String(env.CC_AGENT_PROTECTED_PATHS || '').split(path.delimiter).filter((p) => p && path.isAbsolute(p)).map(norm).filter((p) => !tooBroad(p, home));
+  return String(env.CC_AGENT_PROTECTED_PATHS || '').split(path.delimiter).filter((p) => p && path.isAbsolute(p)).map((p) => plain(norm(p))).filter((p) => !tooBroad(p, home));
 }
 
+// macOS has more than one name for the same file, and realpath leaves these two as they are:
+// /System/Volumes/Data/Users/me is /Users/me (the volume the system joins into /), and
+// /.nofollow/Users/me is /Users/me too. The prefix is dropped where the path without it starts at
+// the very same file (device and inode), looked at from the top down: those first folders are the
+// system's, so no one who may write further in can make the two look different for a moment.
+// A path without such a prefix comes back as it is, links and all.
+const PREFIXES = ['/System/Volumes/Data', '/.nofollow'];
+function plain(value) {
+  if (process.platform !== 'darwin') return value;
+  const id = (p) => { try { const s = fs.statSync(p, { bigint: true }); return `${s.dev} ${s.ino}`; } catch { return null; } };
+  for (let at = value; ;) {
+    const prefix = PREFIXES.find((p) => at.toLowerCase().startsWith(p.toLowerCase() + '/'));
+    if (!prefix) return at;
+    const rest = at.slice(prefix.length), parts = rest.split('/').filter(Boolean);
+    if (!parts.some((_, i) => { const p = '/' + parts.slice(0, i + 1).join('/'), one = id(prefix + p); return one && one === id(p); })) return at;
+    at = rest;
+  }
+}
+// Where something that is there really is: links followed, the disk's own spelling, one name.
+const realpath = (value) => plain(fs.realpathSync.native(value));
+// A path that names a file by its number (/.vol/<volume>/<file>), or that says how many links may
+// be followed (/.resolve/1/...). macOS opens both, and realpath does not say where they lead.
+const untold = (value) => process.platform === 'darwin' && /^\/+\.(vol|resolve)(\/|$)/i.test(value);
+
 // Where a path really is: its deepest existing folder resolved through links with the
-// disk's own spelling (realpathSync.native), the rest appended as written.
+// disk's own spelling (realpath above), the rest appended as written.
 function located(value, hops = 0) {
   let cursor = path.resolve(String(value)); const tail = [];
   for (;;) {
-    try { return path.join(fs.realpathSync.native(cursor), ...tail); } catch {
+    try { return path.join(realpath(cursor), ...tail); } catch {
       // A link whose target does not exist yet is followed by hand: it names where the
       // folder will be once it does.
       try {
@@ -132,4 +156,4 @@ const canonical = (value) => located(value).normalize('NFKC').toLowerCase();
 // Whether a path is a folder or lies inside it, both compared as the disk knows them.
 const inside = (file, dir) => { const f = canonical(file), d = canonical(dir); return f === d || f.startsWith(d.endsWith(path.sep) ? d : d + path.sep); };
 
-module.exports = { cleanPath, resolveOnPath, toolRoots, toolReadRoots, extraProtected, tooBroad, located, canonical, inside };
+module.exports = { cleanPath, resolveOnPath, toolRoots, toolReadRoots, extraProtected, tooBroad, plain, realpath, untold, located, canonical, inside };

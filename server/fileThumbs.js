@@ -32,6 +32,7 @@ const os = require('node:os');
 const path = require('node:path');
 const {execFile} = require('node:child_process');
 const {randomUUID} = require('node:crypto');
+const {plain} = require('../channel/runtimeTools.cjs');
 
 const KINDS = /\.(png|jpe?g|gif|webp|bmp|heic|heif|avif|tiff?|mp4|m4v|mov|webm)$/i;
 const HEIC = /\.(heic|heif)$/i;
@@ -108,7 +109,7 @@ function findFfmpeg(candidates = ['/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ff
 
 function create({ffmpeg = findFfmpeg(), sips = process.platform === 'darwin' && fs.existsSync(SIPS) ? SIPS : null, run = execFile, sandbox = process.platform === 'darwin', sandboxExec = SANDBOX_EXEC, now = Date.now, denyRead = []} = {}) {
   // The folders to keep from ffmpeg besides the fixed ones, as they really are on disk.
-  const denied = () => denyRead.filter(Boolean).flatMap(p => {try {return [fs.realpathSync(p)];} catch {return [];}});
+  const denied = () => denyRead.filter(Boolean).flatMap(p => {try {return [plain(fs.realpathSync(p))];} catch {return [];}});
   // A Mac without its sandbox makes no stills rather than run ffmpeg unconfined.
   const sandboxMissing = () => sandbox && !fs.existsSync(sandboxExec);
   let said = '';
@@ -136,7 +137,7 @@ function create({ffmpeg = findFfmpeg(), sips = process.platform === 'darwin' && 
     let file = real, argv = args;
     if (sandbox) {
       if (sandboxMissing()) {sayOnce('no ' + sandboxExec + ', so no stills'); return resolve({r: 'error'});}
-      try {file = sandboxExec; argv = ['-p', sandboxProfile({programs: [...new Set([ffmpeg, real])], source: fs.realpathSync(source), deny: denied()}), real, ...args];}
+      try {file = sandboxExec; argv = ['-p', sandboxProfile({programs: [...new Set([ffmpeg, real])], source: plain(fs.realpathSync(source)), deny: denied()}), real, ...args];}
       catch (e) {sayOnce('sandbox profile: ' + e.message); return resolve({r: 'error'});}
     }
     run(file, argv, {timeout: TIME_LIMIT_MS, killSignal: 'SIGKILL', maxBuffer: STILL_MAX_BYTES, encoding: 'buffer', env: {PATH: '/usr/bin:/bin'}}, (err, stdout, stderr) => {
@@ -168,8 +169,8 @@ function create({ffmpeg = findFfmpeg(), sips = process.platform === 'darwin' && 
     if (!isHeif(source)) return {r: 'failed'};
     let work = null;
     try {
-      work = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cc-agent-heic-')));
-      const real = fs.realpathSync(source);
+      work = plain(fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cc-agent-heic-'))));
+      const real = plain(fs.realpathSync(source));
       const dims = await sipsOnce(['-g', 'pixelWidth', '-g', 'pixelHeight', real], real, work);
       if (dims.r !== 'ok') return dims;
       const w = Number(/pixelWidth: (\d+)/.exec(dims.out)?.[1]), h = Number(/pixelHeight: (\d+)/.exec(dims.out)?.[1]);

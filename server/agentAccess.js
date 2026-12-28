@@ -39,6 +39,7 @@ const HOME_STARTUP = ['.zshrc', '.zprofile', '.zshenv', '.zlogin', '.zlogout', '
 const absolute = (entry) => (entry.startsWith('~') ? path.join(os.homedir(), entry.slice(1)) : entry);
 const within = (inner, outer) => inner === outer || inner.startsWith(`${outer}/`);
 
+const NUMBERED = '請寫資料夾的一般路徑，不能用 /.vol 或 /.resolve 開頭的寫法：\n';
 // Absolute or home-relative, normalised, no "..", never the whole disk.
 function folder(value) {
   if (typeof value !== 'string') throw fail('Folders must be text');
@@ -57,7 +58,11 @@ function folder(value) {
   // as instructions. Control characters likewise.
   if (/[\p{Cc}\p{Zl}\p{Zp}`]/u.test(raw)) throw fail('A folder name cannot contain a line break, a control character or a backtick');
   const home = raw.startsWith('~');
-  const rest = path.posix.normalize(home ? `/${raw.slice(1)}` : raw).replace(/\/+$/, '');
+  const typed = path.posix.normalize(home ? `/${raw.slice(1)}` : raw).replace(/\/+$/, '');
+  // Kept by its ordinary name: the sandbox knows a folder by that one alone, so a rule with
+  // another (/System/Volumes/Data/Users/me/x) would neither open nor close it.
+  const rest = home ? typed : runtimeTools.plain(typed);
+  if (runtimeTools.untold(typed)) throw fail(NUMBERED + raw);
   if (!home && !rest) throw fail('The whole disk cannot be granted');
   return (home ? '~' : '') + rest;
 }
@@ -70,7 +75,9 @@ function allowedFolder(value) {
   const abs = path.resolve(absolute(entry));
   // Judged as the disk knows it, so /USERS/Shared is /Users/Shared.
   const real = runtimeTools.canonical(abs), depth = real.split('/').filter(Boolean).length;
-  if (depth < 2 || (real.startsWith('/users/') && depth < 3) || real === runtimeTools.canonical(os.homedir())) {
+  if (runtimeTools.untold(real)) throw fail(NUMBERED + entry);
+  // The volumes behind /, the one that holds every home among them.
+  if (depth < 2 || (process.platform === 'darwin' && within(real, '/system/volumes')) || (real.startsWith('/users/') && depth < 3) || real === runtimeTools.canonical(os.homedir())) {
     throw fail(`Too broad to grant: ${entry}. Name the project folder itself.`);
   }
   // A file is not a folder: a startup file granted "as a
@@ -155,9 +162,47 @@ function of(conversation) {
   try { return normalize(conversation?.access); } catch { return normalize({}); }
 }
 
+// The same scope entry by entry, as it is stored, for checking other agents against this one: a
+// session may still run with a scope of which one entry no longer passes, and an agent can bring
+// that about by what it does to one of its folders. What no longer passes is kept as it was
+// written; only an excluded folder, which takes away, has to pass.
+const asStored = (access) => (access && typeof access === 'object' && !Array.isArray(access) ? access : {});
+const listed = (v) => (Array.isArray(v) ? v : []);
+function entries(conversation) {
+  const { exclude, readOnly = [], domains, mcp = [], unsandboxed = [], ...rest } = written(conversation);
+  const passing = (list, check) => list.filter((v) => { try { check(v); return true; } catch { return false; } });
+  return { ...rest, exclude: passing(exclude, folder), readOnly, domains: passing(domains, website).map(website), mcp: passing(mcp, mcpServer).map(mcpServer), unsandboxed: passing(unsandboxed, unsandboxedCommands.parse) };
+}
+// Everything in it as it is written, in the shape of a scope that passes.
+function written(conversation) {
+  const a = asStored(conversation?.access), texts = (v) => listed(v).filter((x) => typeof x === 'string' && !!x.trim());
+  const folders = (v) => texts(v).map((x) => { try { return folder(x); } catch { return x; } });
+  const readOnly = folders(a.readOnly), mcp = texts(a.mcp), unsandboxed = listed(a.unsandboxed).filter((x) => x && typeof x === 'object');
+  return { allow: folders(a.allow), exclude: folders(a.exclude), ...(readOnly.length ? { readOnly } : {}), domains: texts(a.domains), ...(mcp.length ? { mcp } : {}), ...(unsandboxed.length ? { unsandboxed } : {}), ...(a.full === true ? { full: true } : {}) };
+}
+// What a page shows and a save is compared with: the scope it runs with (of) or, when an entry
+// keeps that from being used, all that is written, for it to be put right rather than lost.
+const shown = (conversation) => { try { return normalize(conversation?.access); } catch { return written(conversation); } };
+const asWritten = (access, conversation) => JSON.stringify(written({ access })) === JSON.stringify(written(conversation));
+// Which entries of a stored scope keep the whole of it from being used (of), as written.
+function broken(conversation) {
+  let why;
+  try { normalize(conversation?.access); return []; } catch (e) { why = e.message; }
+  const a = asStored(conversation?.access), out = [];
+  for (const [kind, check] of [['allow', allowedFolder], ['exclude', folder], ['readOnly', allowedFolder], ['domains', website], ['mcp', mcpServer], ['unsandboxed', unsandboxedCommands.parse]]) {
+    for (const v of listed(a[kind])) if (String(v ?? '').trim()) try { check(v); } catch { out.push(typeof v === 'object' ? String(v.program) : String(v)); }
+  }
+  // Or what is wrong with the whole of it.
+  return out.length ? out : [why];
+}
+
 // Whether one website of a list takes a name in, itself perhaps a wildcard: *.example.org
 // takes in www.example.org and *.www.example.org, never example.org or a wider wildcard.
 const covers = (domains, name) => domains.some((d) => name === d || (d.startsWith('*.') && name.replace(/^\*/, '').endsWith(d.slice(1))));
+
+// A role's folders and an admin's additions stored before folders were kept by their ordinary name
+// (folder) are read by it.
+const byOrdinaryName = (scope) => scope && { ...scope, allow: listed(scope.allow).map(runtimeTools.plain), readOnly: listed(scope.readOnly).map(runtimeTools.plain) };
 
 // What of a scope lies within a role's limit (services/roles.js), whose folders are stored
 // as the disk has them. A folder must be one the role lists, judged by where it really is now
@@ -168,6 +213,7 @@ const covers = (domains, name) => domains.some((d) => name === d || (d.startsWit
 // Excluded folders only take away. Full access and programs outside the sandbox are never
 // within a limit. lost takes what was left out.
 function capped(access, limit, added, lost = []) {
+  limit = byOrdinaryName(limit); added = byOrdinaryName(added);
   const keep = (kind, entries, find) => [...new Set((entries || []).map((entry) => {
     const stands = added?.[kind]?.includes(entry) && (kind === 'domains' || runtimeTools.located(absolute(entry)) === entry);
     const kept = stands ? entry : find(entry);
@@ -185,12 +231,14 @@ function capped(access, limit, added, lost = []) {
 }
 
 // Whether a scope a member sends asks for a folder neither its role (none: no limit it may set
-// one within) nor the agent's scope now holds. Asked before anything looks at the folder itself,
-// so what is on this computer outside the role answers the same whether it is there or not.
+// one within) nor the agent's scope now holds, as it is written: a link elsewhere that leads to
+// one of the role's is not one of them. Asked before anything looks at the folder itself, so what
+// is on this computer outside the role answers the same whatever it is and wherever it leads.
 function beyond(input, limit, held) {
+  limit = byOrdinaryName(limit);
   const list = (v) => (Array.isArray(v) ? v : []).filter((e) => String(e ?? '').trim()).map(folder);
   const known = [...held.allow, ...(held.readOnly || [])], folders = limit ? [...limit.allow, ...limit.readOnly] : [];
-  return [...list(input?.allow), ...list(input?.readOnly)].some((f) => !known.includes(f) && !folders.includes(runtimeTools.located(absolute(f))));
+  return [...list(input?.allow), ...list(input?.readOnly)].some((f) => !known.includes(f) && !folders.includes(absolute(f)));
 }
 
 // Whoever may write a folder may put a link in place of one inside it, so a role or a template
@@ -206,4 +254,4 @@ function nested({ allow, readOnly = [] }) {
 
 const same = (a, b) => JSON.stringify(normalize(a)) === JSON.stringify(normalize(b));
 
-module.exports = { normalize, of, same, nested, covers, capped, beyond, allowedFolder, website, mcpServer, protectedRoots, absolute, within, LIMIT };
+module.exports = { normalize, of, entries, broken, shown, asWritten, byOrdinaryName, same, nested, covers, capped, beyond, allowedFolder, website, mcpServer, protectedRoots, absolute, within, LIMIT };

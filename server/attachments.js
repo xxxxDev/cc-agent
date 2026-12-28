@@ -1,4 +1,5 @@
 const fs=require('node:fs'),path=require('node:path'),{randomUUID}=require('node:crypto');
+const runtimeTools=require('../channel/runtimeTools.cjs');
 // A file from the page: under the 100 MB a request may carry through Cloudflare, so a screen
 // recording fits. A file an agent sends keeps its own limit, the
 // one its reply tool states.
@@ -193,9 +194,9 @@ function fromPaths(root,c,paths,{workspace=null,allowed=[],denied=[]}={}){
   if(!path.isAbsolute(raw))throw fail('File paths must be absolute: '+value);
   let real,stat;
   // Resolved through links, so a link inside the workspace cannot point out of it; and
-  // as the disk spells it (the native call), so a path typed in another letter case on a
+  // as the disk spells it (runtimeTools.realpath), so a path typed in another letter case on a
   // case-insensitive volume is checked as the folder it names.
-  try{real=fs.realpathSync.native(raw);stat=fs.statSync(real);}catch{throw fail('File not found: '+value,404);}
+  try{real=runtimeTools.realpath(raw);stat=fs.statSync(real);}catch{throw fail('File not found: '+value,404);}
   if(!stat.isFile())throw fail('Not a file: '+value);
   if(seen.has(real))throw fail('The same file twice: '+value);
   seen.add(real);

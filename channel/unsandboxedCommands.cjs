@@ -73,7 +73,7 @@ function list(values) {
   return out;
 }
 
-const real = (p) => { try { return fs.realpathSync.native(p); } catch { return null; } };
+const real = (p) => { try { return runtimeTools.realpath(p); } catch { return null; } };
 const exists = (p) => { try { fs.lstatSync(p); return true; } catch { return false; } };
 const othersWrite = (st) => (st.mode & 0o022) !== 0;
 
@@ -118,7 +118,7 @@ function pathFolders({ home = os.homedir(), servicePath = process.env.PATH || ''
   // like nice would then be looked up in the agent's own workspace: treated
   // as a PATH that cannot be read, so no program runs.
   if (entries.some((d) => !d || !path.isAbsolute(d))) return null;
-  return [...new Set(entries.filter((d) => d && path.isAbsolute(d)).map((d) => path.normalize(d).replace(/(.)\/+$/, '$1')))];
+  return [...new Set(entries.filter((d) => d && path.isAbsolute(d)).map((d) => runtimeTools.plain(path.normalize(d)).replace(/(.)\/+$/, '$1')))];
 }
 
 // What the disk says about one entry: why it cannot be used (null when it can), the

@@ -153,7 +153,7 @@ function create(dir) {
     const good = Array.isArray(stored) && stored.length <= MAX_ROLES && stored.every((r, i) => plain(r) && ID.test(r.id) && wellFormed(r.permissions)
       && !nameProblem(r.name, stored.slice(0, i).map((x) => x.name)) && !stored.slice(0, i).some((x) => x.id === r.id));
     if (!good) throw unreadable('an entry is not valid');
-    kept = { key, roles: stored.map((r) => ({ id: r.id, name: r.name.trim(), permissions: r.permissions })) };
+    kept = { key, roles: stored.map((r) => ({ id: r.id, name: r.name.trim(), permissions: { ...r.permissions, scope: agentAccess.byOrdinaryName(r.permissions.scope) } })) };
     told = '';
     return kept.roles;
   }
