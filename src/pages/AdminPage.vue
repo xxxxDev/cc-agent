@@ -70,6 +70,8 @@
     <f7-list inset class="cc-settings-list appearance-list">
       <f7-list-item class="groups-tab" :title="ct('群聊獨立選項頁')"><template #media><f7-icon f7="person_3"/></template><template #after><label class="toggle"><input type="checkbox" :aria-label="ct('群聊獨立選項頁')" :checked="groupsTab" @change="setOwnTab('groupsTab',$event)"/><span class="toggle-icon"></span></label></template></f7-list-item>
       <f7-list-item class="admin-tab" :title="ct('管理獨立選項頁')"><template #media><f7-icon f7="shield_lefthalf_fill"/></template><template #after><label class="toggle"><input type="checkbox" :aria-label="ct('管理獨立選項頁')" :checked="adminTab" @change="setOwnTab('adminTab',$event)"/><span class="toggle-icon"></span></label></template></f7-list-item>
+      <!-- The agents' pictures, shown or not. -->
+      <f7-list-item link no-chevron class="agent-avatars" :title="ct('Agent 頭像')" :after="avatarsLabel(agentAvatars)" @click.prevent="openDropdown('agentAvatars',$event)"><template #media><f7-icon f7="person_crop_square"/></template></f7-list-item>
       <!-- The conversation's buttons, a phone's and a computer's order apart. -->
       <f7-list-item link class="nav-buttons-row" :title="ct('對話頁按鈕')" :footer="ct('按鈕的順序、要不要顯示，手機右上要顯示幾個')" @click.prevent="goNavButtons"><template #media><f7-icon f7="rectangle_3_offgrid"/></template></f7-list-item>
       <f7-list-item v-if="terminalSwitch" link no-chevron class="open-view" :title="ct('Agent 預設畫面')" :after="openViewLabel(openView)" @click.prevent="openDropdown('openView',$event)"><template #media><f7-icon f7="rectangle_on_rectangle"/></template></f7-list-item>
@@ -118,7 +120,7 @@ import { activeTab } from '../js/tab-session.js';
 import { openReports, openDiagnostics, loadAdminCounts } from '../js/adminCounts.js';
 async function pullRefresh(done) { try { await Promise.all([loadUsage({fresh: true}), loadAdminCounts(), loadAgentPreferences().catch(() => {})]); } finally { done(); } }
 import { usageGroups, watchUsage, loadUsage } from '../js/usage.js';
-import {groupsTab,adminTab,uploadMaxMb,uploadChoicesMb,subagents,autoCompact,autoCompactPresets,handoff,wrapUp,archiveRetentionDays,checklistRetentionDays,compactThreshold,terminalSwitch,openView,terminalTheme,shellTabs,directLink,commandAgent,loadAgentPreferences,saveAgentPreferences} from '../js/agentPreferences.js';
+import {groupsTab,adminTab,agentAvatars,uploadMaxMb,uploadChoicesMb,subagents,autoCompact,autoCompactPresets,handoff,wrapUp,archiveRetentionDays,checklistRetentionDays,compactThreshold,terminalSwitch,openView,terminalTheme,shellTabs,directLink,commandAgent,loadAgentPreferences,saveAgentPreferences} from '../js/agentPreferences.js';
 import {directState,onDirectState} from '../js/directLink.js';
 
 const isAdmin = computed(() => currentUser.value?.role === 'admin');
@@ -208,6 +210,7 @@ const directLinkFooter=computed(()=>{
  const now=directNow.value==='open'?ct('這個頁面：直連中'):directNow.value==='connecting'?ct('這個頁面：連線中'):ct('這個頁面：走原本的路');
  return base+' '+now;
 });
+const avatarsLabel=on=>on?ct('顯示'):ct('不顯示');
 const terminalThemeLabel=v=>v==='cc-agent'?ct('CC Agent 配色'):ct('跟隨電腦');
 const openViewLabel=v=>v==='terminal'?ct('終端機'):ct('聊天室');
 // The wrap-up check: its switch, its wait, and its words in a dialog with room for
@@ -276,6 +279,7 @@ const dropdownItems = computed(() => {
   if(dropdownKind.value==='wrapUp')return [...new Set([...WRAP_UP_MINUTES,wrapUp.value.minutes])].sort((a,b)=>a-b).map(n=>({value:String(n),label:n+' '+ct('分鐘')}));
   if(dropdownKind.value==='lazy')return [{value:'now',label:ct('立即啟動')},{value:'lazy',label:ct('等第一則訊息')}];
   if(dropdownKind.value==='openView')return ['chat','terminal'].map(v=>({value:v,label:openViewLabel(v)}));
+  if(dropdownKind.value==='agentAvatars')return [true,false].map(on=>({value:on?'show':'hide',label:avatarsLabel(on)}));
   if(dropdownKind.value==='terminalTheme')return ['computer','cc-agent'].map(v=>({value:v,label:terminalThemeLabel(v)}));
   if(dropdownKind.value==='autoCompact')return [{value:'default',label:autoCompactLabel(null)},...autoCompactPresets.value.map(n=>({value:String(n),label:autoCompactLabel(n)}))];
   if(dropdownKind.value==='retention')return [{value:'never',label:retentionLabel(null)},...RETENTION_CHOICES.map(d=>({value:String(d),label:retentionLabel(d)}))];
@@ -287,6 +291,7 @@ const dropdownSelected = computed(() => {
   if(dropdownKind.value==='wrapUp')return String(wrapUp.value.minutes);
   if(dropdownKind.value==='lazy')return handoff.value.lazy?'lazy':'now';
   if(dropdownKind.value==='openView')return openView.value;
+  if(dropdownKind.value==='agentAvatars')return agentAvatars.value?'show':'hide';
   if(dropdownKind.value==='terminalTheme')return terminalTheme.value;
   if(dropdownKind.value==='autoCompact')return autoCompact.value?String(autoCompact.value):'default';
   if(dropdownKind.value==='retention')return archiveRetentionDays.value===null?'never':String(archiveRetentionDays.value);
@@ -335,6 +340,7 @@ async function onDropdownSelect(value) {
   if(dropdownKind.value==='checklistRetention'){await saveChecklistRetention(value);return;}
   if(dropdownKind.value==='uploadMax'){const mb=Number(value);if(mb===uploadMaxMb.value)return;try{await saveAgentPreferences({uploadMaxMb:mb});toast(t('settingsSaved'));}catch(e){f7.dialog.alert(e.message);}return;}
   if(dropdownKind.value==='lazy'){await saveHandoff({lazy:value==='lazy'});return;}
+  if(dropdownKind.value==='agentAvatars'){const on=value==='show';if(on===agentAvatars.value)return;const was=agentAvatars.value;agentAvatars.value=on;try{await saveAgentPreferences({agentAvatars:on});toast(t('settingsSaved'));}catch(e){agentAvatars.value=was;f7.dialog.alert(e.message||t('settingsFailed'));}return;}
   if(dropdownKind.value==='terminalTheme'){if(value===terminalTheme.value)return;const was=terminalTheme.value;terminalTheme.value=value;try{await saveAgentPreferences({terminalTheme:value});toast(t('settingsSaved'));}catch(e){terminalTheme.value=was;f7.dialog.alert(e.message||t('settingsFailed'));}return;}
   if(dropdownKind.value==='openView'){if(value===openView.value)return;const was=openView.value;openView.value=value;try{await saveAgentPreferences({openView:value});toast(t('settingsSaved'));}catch(e){openView.value=was;f7.dialog.alert(e.message||t('settingsFailed'));}return;}
   if(dropdownKind.value==='autoCompact'){await saveAutoCompact(value);return;}

@@ -72,7 +72,7 @@
    picture it crowded the bubble. */
 .chat-page :deep(.navbar .title) {display:flex;align-items:center;justify-content:center;min-width:0;}
 .nav-agent-name {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;}
-.nav-presence {flex:0 0 auto;display:inline-block;width:9px;height:9px;margin-left:7px;border-radius:50%;background:#8e8e93;vertical-align:middle;}
+.nav-presence {flex:0 0 auto;display:inline-block;width:9px;height:9px;margin-right:7px;border-radius:50%;background:#8e8e93;vertical-align:middle;}
 .nav-presence.online {background:#34c759;}
 .nav-presence.working {background:#ff9500;}
 

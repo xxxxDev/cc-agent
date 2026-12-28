@@ -19,7 +19,7 @@
       <template v-if="detail">
         <f7-block-footer class="member-agent-note">{{ ct('這是別人的對話。你的查看、傳訊息、啟動和暫停都會記在稽核紀錄，對方也會看到是你。') }}</f7-block-footer>
         <f7-block v-if="detail.lastError">{{ detail.lastError }}</f7-block>
-        <MessageList :messages="detail.messages" :conversation-id="detail.id" :attachment-root="root" :owner-name="detail.owner.name" :has-older="detail.hasOlder" :older-busy="olderBusy" :avatar="detail.avatar || defaultAvatar(detail)"
+        <MessageList :messages="detail.messages" :conversation-id="detail.id" :attachment-root="root" :owner-name="detail.owner.name" :has-older="detail.hasOlder" :older-busy="olderBusy" :avatar="detail.avatar || defaultAvatar(detail)" :agent-name="detail.title"
           :typing="Boolean(typing)" :typing-text="typing" :background-text="backgroundText(detail)" :empty-text="ct('還沒有訊息')" @load-older="loadOlder" @preview="previewFile = $event" />
       </template>
       <f7-block v-else-if="!error" class="member-agent-loading"><f7-preloader /></f7-block>

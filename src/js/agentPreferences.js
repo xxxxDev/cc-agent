@@ -70,6 +70,15 @@ function takeTabs(preferences) {
     try { localStorage.setItem(key, tab.value ? '1' : '0'); } catch { /* storage is optional */ }
   }
 }
+// The agents' pictures (管理 › 外觀 › Agent 頭像): left out unless an admin says to show them. Without
+// them the lists and the conversations have none, an agent's light stands before its name instead,
+// and Agent Profile has no upload for one. Kept on this device too, like the tabs above.
+export const agentAvatars = ref(readTab('agentAvatars'));
+function takeAvatars(preferences) {
+  if (typeof preferences?.agentAvatars !== 'boolean') return;
+  agentAvatars.value = preferences.agentAvatars;
+  try { localStorage.setItem('agentAvatars', agentAvatars.value ? '1' : '0'); } catch { /* storage is optional */ }
+}
 export const preferencesLoaded = ref(false);
 export const scopedAgents = ref(null);
 
@@ -93,6 +102,7 @@ function absorb(preferences) {
   if (Array.isArray(preferences.uploadChoicesMb)) uploadChoicesMb.value = preferences.uploadChoicesMb;
   if (preferences.commandAgent && typeof preferences.commandAgent === 'object') commandAgent.value = preferences.commandAgent;
   takeTabs(preferences);
+  takeAvatars(preferences);
   takeNavHidden(preferences.navHidden);
   scopedAgents.value = typeof preferences.scopedAgents === 'boolean' ? preferences.scopedAgents : null;
   takeClaudeModels(preferences.claudeModels);
@@ -119,6 +129,7 @@ export function absorbList(preferences) {
   autoSort.value = preferences?.autoSort === true;
   if (Number.isSafeInteger(preferences?.uploadMaxBytes) && preferences.uploadMaxBytes > 0) uploadMaxBytes.value = preferences.uploadMaxBytes;
   takeTabs(preferences);
+  takeAvatars(preferences);
   takeNavOrder(preferences?.navOrder);
   takeNavHidden(preferences?.navHidden);
   takePhoneCount(preferences?.phoneNavCount);

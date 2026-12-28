@@ -18,7 +18,7 @@
     <f7-block v-else-if="!shown.length" class="group-state">{{ ct('沒有符合的群組') }}</f7-block>
     <f7-list v-else inset media-list sortable :sortable-enabled="editMode && !search && !orderBusy" :sortable-move-elements="false" class="group-list" :class="{ editing: editMode }" @sortable:sort="reorder">
       <f7-list-item v-for="g in shown" :key="g.id" :swipeout="!editMode" :link="editMode ? false : '#'" :class="{ 'row-current': viewingGroup === g.id }" :data-id="g.id" @click.prevent="!editMode && open(g)">
-        <template #media><span class="group-avatar"><img v-if="leadOf(g)?.avatar" :src="leadOf(g).avatar" :class="'group-avatar-' + avatarShape(leadOf(g).avatar)" alt="" /><img v-else-if="leadOf(g)" :src="defaultAvatar(leadOf(g))" class="group-avatar-icon" alt="" /><span class="group-count" :aria-label="g.members.length + ' ' + ct('位成員')">{{ g.members.length }}</span></span></template>
+        <template v-if="agentAvatars" #media><span class="group-avatar"><img v-if="leadOf(g)?.avatar" :src="leadOf(g).avatar" :class="'group-avatar-' + avatarShape(leadOf(g).avatar)" alt="" /><img v-else-if="leadOf(g)" :src="defaultAvatar(leadOf(g))" class="group-avatar-icon" alt="" /><span class="group-count" :aria-label="g.members.length + ' ' + ct('位成員')">{{ g.members.length }}</span></span></template>
         <template #title>{{ g.name }}<i v-if="g.notify === false" class="icon f7-icons group-muted" :aria-label="ct('通知已關')">bell_slash_fill</i></template>
         <template #after>{{ when(g.updatedAt) }}</template>
         <template #subtitle>{{ g.members.length }} {{ ct('位成員') }} · {{ ct('主負責') }} {{ leadName(g) }}</template>
@@ -43,6 +43,7 @@ import { f7 } from 'framework7-vue';
 import { t, timeLocale } from '../js/i18n.js';
 import { ct } from '../js/agent-i18n.js';
 import { avatarShape, defaultAvatar } from '../js/avatarShape.js';
+import { agentAvatars } from '../js/agentPreferences.js';
 import { activeTab } from '../js/tab-session.js';
 import { groups, viewingGroup, loadGroups, removeGroup, reorderGroups, updateGroup } from '../js/groups.js';
 import { listIsColumn } from '../js/listDetail.js';

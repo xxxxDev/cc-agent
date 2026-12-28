@@ -66,13 +66,13 @@
      <div v-if="editMode&&listSource!=='recent'" class="sortable-handler agent-group-handle" :aria-label="ct('拖曳整個群組')" @touchstart.stop @mousedown.stop @pointerdown.stop="startGroupDrag($event,moveGroups)"/>
     </li>
     <li v-else-if="row.kind==='slot'" class="agent-group-slot in-group group-end" :data-group="row.group"><p class="agent-group-empty">{{ct('把 Agent 拖到這裡')}}</p></li>
-   <f7-list-item v-else :swipeout="!editMode" :class="{'row-current':(openingId||selected)===row.agent.id,'row-opening':openingId===row.agent.id,'in-source':listSource==='all'&&!row.pinned,'agent-pinned':row.pinned,'disallow-sorting':autoSort||row.pinned,'in-group':editMode&&!!row.group,'group-end':editMode&&!!row.group&&row.last,'waiting-choice':!!waitingChoice(row.agent)}" :data-id="row.agent.id" :link="editMode?false:'#'" :title="editMode&&manages(row.agent)?undefined:row.agent.title" :text="waitingChoice(row.agent)||row.agent.preview||ct('尚無對話')" :badge="editMode?null:unreadLabel(unreadOf(row.agent))" badge-color="red" @click.prevent="editMode?editRowTap($event,row.agent.id):!justSwiped($event)&&select(row.agent.id)" @swipeout="swiped" @contextmenu.prevent="conversationMenu(row.agent,$event)" @keydown.shift.f10.prevent="conversationMenu(row.agent,$event)">
+   <f7-list-item v-else :swipeout="!editMode" :class="{'row-current':(openingId||selected)===row.agent.id,'row-opening':openingId===row.agent.id,'in-source':listSource==='all'&&!row.pinned,'agent-pinned':row.pinned,'disallow-sorting':autoSort||row.pinned,'in-group':editMode&&!!row.group,'group-end':editMode&&!!row.group&&row.last,'waiting-choice':!!waitingChoice(row.agent),'no-picture':!agentAvatars}" :data-id="row.agent.id" :link="editMode?false:'#'" :title="!agentAvatars||editMode&&manages(row.agent)?undefined:row.agent.title" :text="waitingChoice(row.agent)||row.agent.preview||ct('尚無對話')" :badge="editMode?null:unreadLabel(unreadOf(row.agent))" badge-color="red" @click.prevent="editMode?editRowTap($event,row.agent.id):!justSwiped($event)&&select(row.agent.id)" @swipeout="swiped" @contextmenu.prevent="conversationMenu(row.agent,$event)" @keydown.shift.f10.prevent="conversationMenu(row.agent,$event)">
     <!-- Agents are an admin's to create, rename and delete, or their maker's (manages, js/auth.js);
          a member reorders, and chooses agents to pin or mark read. Delete sits at the right end, before the
          drag handle. -->
     <template v-if="editMode" #content-start><f7-button class="agent-select" :icon-f7="isChosen(row.agent.id)?'checkmark_circle_fill':'circle'" role="checkbox" :aria-checked="String(isChosen(row.agent.id))" :aria-label="ct('選取')+' '+row.agent.title" @click.stop="toggleChosen(row.agent.id)"/></template>
     <template v-if="editMode&&manages(row.agent)" #content-end><f7-button class="agent-delete" color="red" icon-f7="minus_circle_fill" :aria-label="ct('刪除')+' '+row.agent.title" @click.stop="deleteConversation(row.agent)"/></template>
-    <template #media><div class="agent-avatar"><img v-if="row.agent.avatar" :src="row.agent.avatar" :class="'agent-avatar-'+avatarShape(row.agent.avatar)" alt="" width="45" height="45"/><img v-else :src="defaultAvatar(row.agent)" class="agent-avatar-icon" alt=""/><span class="presence-dot" :class="{online:row.agent.connected&&!activity(row.agent),working:!!activity(row.agent),thinking:thinking(row.agent)}" role="img" :aria-label="ct(presenceLabel(row.agent))" :title="ct(presenceLabel(row.agent))"><f7-preloader v-if="thinking(row.agent)||activity(row.agent)" :size="14"/></span></div></template>
+    <template v-if="agentAvatars" #media><div class="agent-avatar"><img v-if="row.agent.avatar" :src="row.agent.avatar" :class="'agent-avatar-'+avatarShape(row.agent.avatar)" alt="" width="45" height="45"/><img v-else :src="defaultAvatar(row.agent)" class="agent-avatar-icon" alt=""/><span class="presence-dot" :class="{online:row.agent.connected&&!activity(row.agent),working:!!activity(row.agent),thinking:thinking(row.agent)}" role="img" :aria-label="ct(presenceLabel(row.agent))" :title="ct(presenceLabel(row.agent))"><f7-preloader v-if="thinking(row.agent)||activity(row.agent)" :size="14"/></span></div></template>
     <!-- Swiped left outside Edit mode, a row offers round buttons: pause or start,
          whichever its state calls for, and delete where it is theirs to delete. -->
     <f7-swipeout-actions v-if="!editMode" right class="agent-swipe">
@@ -81,7 +81,8 @@
      <f7-swipeout-button v-if="manages(row.agent)" close class="swipe-round delete" :aria-label="ct('刪除')+' '+row.agent.title" @click="swipeDelete($event,row.agent)"><span class="swipe-circle"><i class="icon f7-icons">trash_fill</i></span></f7-swipeout-button>
     </f7-swipeout-actions>
     <!-- A pinned row's mark, after its name in the title. -->
-    <template v-if="!editMode&&row.pinned" #title><i class="icon f7-icons agent-pin-mark" role="img" :aria-label="ct('已釘選')" :title="ct('已釘選')">pin_fill</i></template>
+    <template v-if="!agentAvatars" #title><span class="name-line"><span class="presence-dot beside-name" :class="{online:row.agent.connected&&!activity(row.agent),working:!!activity(row.agent),thinking:thinking(row.agent)}" role="img" :aria-label="ct(presenceLabel(row.agent))" :title="ct(presenceLabel(row.agent))"><f7-preloader v-if="thinking(row.agent)||activity(row.agent)" :size="12"/></span><f7-link v-if="editMode&&manages(row.agent)" class="agent-rename" :aria-label="ct('重新命名')+' '+row.agent.title" @click.stop="renameConversation(row.agent)">{{row.agent.title}}</f7-link><span v-else class="row-name">{{row.agent.title}}</span><i v-if="!editMode&&row.pinned" class="icon f7-icons agent-pin-mark" role="img" :aria-label="ct('已釘選')" :title="ct('已釘選')">pin_fill</i></span></template>
+    <template v-else-if="!editMode&&row.pinned" #title><i class="icon f7-icons agent-pin-mark" role="img" :aria-label="ct('已釘選')" :title="ct('已釘選')">pin_fill</i></template>
     <template v-else-if="editMode&&manages(row.agent)" #title><f7-link class="agent-rename" :aria-label="ct('重新命名')+' '+row.agent.title" @click.stop="renameConversation(row.agent)">{{row.agent.title}}</f7-link></template>
    </f7-list-item>
    </template>
@@ -93,7 +94,7 @@
 
 </template>
 <script>
-import {inject,ref,computed,nextTick} from "vue";import {connectionTrouble} from "../js/auth.js";import {listIsColumn} from "../js/listDetail.js";import {groupsInAgents} from "../js/agentsSide.js";import {enterGroups} from "../js/groupsSlide.js";import {embedded} from "../js/embed.js";import GlassDropdown from "../components/GlassDropdown.vue";import {f7} from "framework7-vue";import TerminalPane from "../TerminalPane.vue";import MessageSearchResults from "../components/MessageSearchResults.vue";import {startGroupDrag} from "../js/groupDrag.js";import {fenceSourceDrag} from "../js/sourceFence.js";import {avatarShape,defaultAvatar} from "../js/avatarShape.js";import {labelled} from "../js/agent-i18n.js";import {lang} from "../js/i18n.js";export default {components:{TerminalPane,MessageSearchResults,GlassDropdown},mounted(){for(const name of ['pointerdown','touchstart','mousedown'])this.$el.addEventListener(name,fenceSourceDrag,{capture:true,passive:true});},beforeUnmount(){for(const name of ['pointerdown','touchstart','mousedown'])this.$el.removeEventListener(name,fenceSourceDrag,{capture:true});},directives:{focus:{mounted:el=>{el.focus();el.select?.();}}},setup(){const w=inject("workspace");
+import {inject,ref,computed,nextTick} from "vue";import {connectionTrouble} from "../js/auth.js";import {listIsColumn} from "../js/listDetail.js";import {groupsInAgents} from "../js/agentsSide.js";import {enterGroups} from "../js/groupsSlide.js";import {embedded} from "../js/embed.js";import GlassDropdown from "../components/GlassDropdown.vue";import {f7} from "framework7-vue";import TerminalPane from "../TerminalPane.vue";import MessageSearchResults from "../components/MessageSearchResults.vue";import {startGroupDrag} from "../js/groupDrag.js";import {fenceSourceDrag} from "../js/sourceFence.js";import {avatarShape,defaultAvatar} from "../js/avatarShape.js";import {agentAvatars} from "../js/agentPreferences.js";import {labelled} from "../js/agent-i18n.js";import {lang} from "../js/i18n.js";export default {components:{TerminalPane,MessageSearchResults,GlassDropdown},mounted(){for(const name of ['pointerdown','touchstart','mousedown'])this.$el.addEventListener(name,fenceSourceDrag,{capture:true,passive:true});},beforeUnmount(){for(const name of ['pointerdown','touchstart','mousedown'])this.$el.removeEventListener(name,fenceSourceDrag,{capture:true});},directives:{focus:{mounted:el=>{el.focus();el.select?.();}}},setup(){const w=inject("workspace");
  // While an agent is answering, its light turns into a small spinner, on this list
  // only: the conversation has its typing bubble.
  // Work left running in the background (a subagent, a command) spins too, after
@@ -138,7 +139,7 @@ import {inject,ref,computed,nextTick} from "vue";import {connectionTrouble} from
  const waitingChoice=c=>{const p=c.terminalPrompt;if(!p||w.user.value?.role!=='admin')return '';const what=(p.title||'').replace(/^[☐☒✔\s]+/,'').trim()||p.body?.split('\n')[0]?.trim()||p.options?.[0]?.label||'';return w.ct('終端機在等你選擇')+(what?'：'+what:'');};
  // The words by Select all's circle on a phone's crowded row: 全選 for both states in Chinese, none in English, which has no room.
  const shortAll=computed(()=>lang.value==='zh-TW'?w.ct('全選'):'');
- return {...w,connectionTrouble,shortAll,groupsInAgents,embedded,openGroups,labelled,fromColumn,onPosition,waitingChoice,sourcesOpen,sourcesPoint,openSources,sourceIcon,sourceLabel,thinking,presenceLabel,startGroupDrag,avatarShape,defaultAvatar,openDeleted,isStopped,swipePause,swipeStart,swipeDelete,swiped,justSwiped};}};
+ return {...w,agentAvatars,connectionTrouble,shortAll,groupsInAgents,embedded,openGroups,labelled,fromColumn,onPosition,waitingChoice,sourcesOpen,sourcesPoint,openSources,sourceIcon,sourceLabel,thinking,presenceLabel,startGroupDrag,avatarShape,defaultAvatar,openDeleted,isStopped,swipePause,swipeStart,swipeDelete,swiped,justSwiped};}};
 </script>
 
 <style scoped>
@@ -353,4 +354,13 @@ import {inject,ref,computed,nextTick} from "vue";import {connectionTrouble} from
 /* Compacting, starting or handing off spins too, in its own colour, instead of a still dot. */
 .presence-dot.thinking, .presence-dot.working {display:flex;align-items:center;justify-content:center;width:20px;height:20px;right:-6px;bottom:-6px;box-shadow:none;background:var(--cc-color-page,#121212);--f7-preloader-color:#34c759;}
 .presence-dot.working {--f7-preloader-color:#ff9500;}
+/* Before the name, for a list without pictures: the conversation's own 9 px light (.nav-presence),
+   and the spinner in its place while the agent works. Both take 20 px, so the names line up. */
+.name-line {display:flex;align-items:center;min-width:0;}
+.name-line > .row-name, .name-line > .agent-rename {flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.name-line > .agent-pin-mark {flex:0 0 auto;}
+/* The line below begins under the name, not under the light. */
+.conversation-list :deep(li.no-picture .item-text) {padding-left:20px;}
+.presence-dot.beside-name {position:static;flex:0 0 auto;width:9px;height:9px;margin:0 9px 0 2px;box-shadow:none;}
+.presence-dot.beside-name:is(.thinking,.working) {width:12px;height:12px;margin:0 8px 0 0;background:none;}
 </style>

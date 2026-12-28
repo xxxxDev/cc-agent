@@ -13,7 +13,7 @@
   <template v-if="user?.role==='admin'">
    <!-- One row: the picture with its two actions as pills on the right, like the
         notification row in Settings. -->
-   <f7-list inset class="cc-settings-list agent-picture">
+   <f7-list v-if="agentAvatars" inset class="cc-settings-list agent-picture">
     <f7-list-item><template #media><img class="agent-picture-preview" :class="{'is-icon':avatarShape(detail.avatar||defaultAvatar(detail))==='icon'}" :src="detail.avatar||defaultAvatar(detail)" :alt="ct('Agent 圖像')" width="36" height="36"/></template><template #after>
      <a v-if="detail.avatar" href="#" class="profile-pill agent-picture-reset" :aria-label="ct('還原預設圖像')" @click.prevent="resetAvatar()"><f7-icon f7="arrow_counterclockwise"/><span>{{ct('還原')}}</span></a>
      <a href="#" class="profile-pill agent-picture-upload" :aria-label="ct('上傳圖像')" @click.prevent="avatarInput?.click()"><f7-icon f7="photo"/><span>{{ct('上傳')}}</span></a>
@@ -85,6 +85,7 @@ import {compactThreshold,wrapUp,autoCompactPresets} from "../js/agentPreferences
 import {editSubagents,subagentLabel} from "../js/subagentDialog.js";
 import {conflictText} from "../js/profileSave.js";
 import {defaultAvatar,avatarShape} from "../js/avatarShape.js";
+import {agentAvatars} from "../js/agentPreferences.js";
 import {openAgentReports} from "../js/access-reports.js";
 // Why an agent cannot be opened to the peer link (server peerWhyNot).
 const PEER_WHY={scoped:'受限的 agent 不能開通',"watch-open":'開放給外部聊天的 agent 不能開通',"owner-not-admin":'擁有者不是在職的管理員，不能開通',archived:'已刪除的 agent 不能開通',"not-claude":'只有 Claude agent 能開通'};
@@ -146,7 +147,7 @@ export default {components:{AgentProfileFields,AgentDiagnostics,GlassDropdown},d
   openAgentReports(id,title);
  }
  const viewedAt=at=>new Date(at).toLocaleString(timeLocale(),{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
- return {...w,viewedAt,listJoin,defaultAvatar,avatarShape,conflictText,openReports,
+ return {...w,viewedAt,listJoin,agentAvatars,defaultAvatar,avatarShape,conflictText,openReports,
   peerDraft,peerDirty,peerChoices,peerTicked,peerTick,savePeer,
   peerEligible:computed(()=>w.detail.value?.peerLink?.eligible!==false),
   peerWhy:computed(()=>{const why=w.detail.value?.peerLink?.why;return why?w.ct(PEER_WHY[why]||why):'';}),

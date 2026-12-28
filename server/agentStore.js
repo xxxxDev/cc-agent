@@ -538,7 +538,10 @@ const phoneNavCount=()=>[1,2,3].includes(state.agentSettings?.phoneNavCount)?sta
 // Group chats, and the admin's pages, as a tab of their own in the menu; off, group
 // chats open from the button beside the Agents search and the admin's pages from the Settings tab.
 const groupsTabOn=()=>state.agentSettings?.groupsTab===true,adminTabOn=()=>state.agentSettings?.adminTab===true;
-function listPreferences(owner){return {groupsTab:groupsTabOn(),adminTab:adminTabOn(),uploadMaxBytes:uploadMaxBytes(),autoSort:autoSort(owner),groups:listGroups(owner),pins:listPins(owner),navOrder:navOrder(),phoneNavOrder:phoneNavOrder(),phoneNavCount:phoneNavCount(),navHidden:navHidden()};}
+// The agents' pictures on the lists, in the conversations and in Agent Profile (管理 › 外觀): left out
+// unless an admin says to show them.
+const agentAvatarsOn=()=>state.agentSettings?.agentAvatars===true;
+function listPreferences(owner){return {groupsTab:groupsTabOn(),adminTab:adminTabOn(),agentAvatars:agentAvatarsOn(),uploadMaxBytes:uploadMaxBytes(),autoSort:autoSort(owner),groups:listGroups(owner),pins:listPins(owner),navOrder:navOrder(),phoneNavOrder:phoneNavOrder(),phoneNavCount:phoneNavCount(),navHidden:navHidden()};}
 function setListPreferences(owner,{autoSort:on,groups,pins}={}){
  if(on===undefined&&groups===undefined&&pins===undefined)throw error('沒有要更新的設定');
  if(on!==undefined&&typeof on!=='boolean')throw error('自動排序設定必須是開或關');
@@ -5232,7 +5235,7 @@ function monitorSample(now=Date.now()){
  monitor.sample(agents);return agents;
 }
 setInterval(()=>{try{monitorSample();}catch{}},60_000).unref();
-function getPreferences(owner){return {claudeModels:{admin:claudeModels.current().admin,member:claudeModels.current().member},groupsTab:groupsTabOn(),adminTab:adminTabOn(),...(platform.isWin?{scopedAgents:false}:{}),wrapUp:wrapUpSettings(ownerLanguage(owner)),archiveRetentionDays:archiveRetentionDays(),checklistRetentionDays:checklistRetentionDays(),uploadMaxMb:uploadMaxMb(),uploadChoicesMb:attachments.UPLOAD_CHOICES_MB,navOrder:navOrder(),navHidden:navHidden(),phoneNavOrder:phoneNavOrder(),phoneNavCount:phoneNavCount(),compactThreshold:state.agentSettings?.compactThreshold??5,handoff:handoffSetting(),subagents:subagentDefault(),autoCompact:autoCompactDefault(),autoCompactPresets:AUTO_COMPACT_PRESETS,terminalSwitch:state.agentSettings?.terminalSwitch===true,openView:state.agentSettings?.openView==='terminal'?'terminal':'chat',terminalTheme:state.agentSettings?.terminalTheme==='cc-agent'?'cc-agent':'computer',shellTabs:shellTabsOn(),directLink:directLinkOn(),transcriptSwitch:state.agentSettings?.transcriptSwitch===true,commandAgent:{...commandSetting(),...commandConfirm(),available:!platform.isWin}};}
+function getPreferences(owner){return {claudeModels:{admin:claudeModels.current().admin,member:claudeModels.current().member},groupsTab:groupsTabOn(),adminTab:adminTabOn(),agentAvatars:agentAvatarsOn(),...(platform.isWin?{scopedAgents:false}:{}),wrapUp:wrapUpSettings(ownerLanguage(owner)),archiveRetentionDays:archiveRetentionDays(),checklistRetentionDays:checklistRetentionDays(),uploadMaxMb:uploadMaxMb(),uploadChoicesMb:attachments.UPLOAD_CHOICES_MB,navOrder:navOrder(),navHidden:navHidden(),phoneNavOrder:phoneNavOrder(),phoneNavCount:phoneNavCount(),compactThreshold:state.agentSettings?.compactThreshold??5,handoff:handoffSetting(),subagents:subagentDefault(),autoCompact:autoCompactDefault(),autoCompactPresets:AUTO_COMPACT_PRESETS,terminalSwitch:state.agentSettings?.terminalSwitch===true,openView:state.agentSettings?.openView==='terminal'?'terminal':'chat',terminalTheme:state.agentSettings?.terminalTheme==='cc-agent'?'cc-agent':'computer',shellTabs:shellTabsOn(),directLink:directLinkOn(),transcriptSwitch:state.agentSettings?.transcriptSwitch===true,commandAgent:{...commandSetting(),...commandConfirm(),available:!platform.isWin}};}
 // What an admin sets for command agents, whole: {enabled, program, folder}, each left out unchanged.
 // folder, the program's project folder, goes with the program it was named for; '' is the
 // program's own folder.
@@ -5288,10 +5291,10 @@ async function savePreferences(owner,input){
   return said;
  });
 }
-function setPreferences(owner,{groupsTab,adminTab,shellTabs,compactThreshold,handoff,subagents,autoCompact,terminalSwitch,openView,terminalTheme,transcriptSwitch,archiveRetentionDays:retention,checklistRetentionDays:listRetention,uploadMaxMb:uploadMb,wrapUp,navOrder:nav,phoneNavOrder:phoneNav,phoneNavCount:phoneCount,navHidden:hidden,directLink,activity,commandAgent:command,...rest}={},found){let shellTabsWarning='';
+function setPreferences(owner,{groupsTab,adminTab,agentAvatars,shellTabs,compactThreshold,handoff,subagents,autoCompact,terminalSwitch,openView,terminalTheme,transcriptSwitch,archiveRetentionDays:retention,checklistRetentionDays:listRetention,uploadMaxMb:uploadMb,wrapUp,navOrder:nav,phoneNavOrder:phoneNav,phoneNavCount:phoneCount,navHidden:hidden,directLink,activity,commandAgent:command,...rest}={},found){let shellTabsWarning='';
  // Unsupported settings are refused, never ignored.
  if(Object.keys(rest).length)throw error('不支援的設定：'+Object.keys(rest).join(', '));
- if(groupsTab===undefined&&adminTab===undefined&&shellTabs===undefined&&directLink===undefined&&activity===undefined&&command===undefined&&hidden===undefined&&listRetention===undefined&&uploadMb===undefined&&nav===undefined&&phoneNav===undefined&&phoneCount===undefined&&compactThreshold===undefined&&handoff===undefined&&subagents===undefined&&autoCompact===undefined&&terminalSwitch===undefined&&openView===undefined&&terminalTheme===undefined&&transcriptSwitch===undefined&&retention===undefined&&wrapUp===undefined)throw error('沒有要更新的設定');
+ if(groupsTab===undefined&&adminTab===undefined&&agentAvatars===undefined&&shellTabs===undefined&&directLink===undefined&&activity===undefined&&command===undefined&&hidden===undefined&&listRetention===undefined&&uploadMb===undefined&&nav===undefined&&phoneNav===undefined&&phoneCount===undefined&&compactThreshold===undefined&&handoff===undefined&&subagents===undefined&&autoCompact===undefined&&terminalSwitch===undefined&&openView===undefined&&terminalTheme===undefined&&transcriptSwitch===undefined&&retention===undefined&&wrapUp===undefined)throw error('沒有要更新的設定');
  // Every field is checked before any is saved: a request refused over one field leaves
  // all the others as they were, in memory and on disk.
  // The wrap-up check: on or off, the minutes an agent sits idle first, and its words
@@ -5322,6 +5325,7 @@ function setPreferences(owner,{groupsTab,adminTab,shellTabs,compactThreshold,han
  // Whether the conversation's navbar offers the Transcript column; off until an admin switches it on. Its routes stay admin-only either way.
  if(transcriptSwitch!==undefined&&typeof transcriptSwitch!=='boolean')throw error('Transcript 檢視設定必須是開或關');
  for(const on of [groupsTab,adminTab])if(on!==undefined&&typeof on!=='boolean')throw error('獨立選項頁設定必須是開或關');
+ if(agentAvatars!==undefined&&typeof agentAvatars!=='boolean')throw error('Agent 頭像設定必須是顯示或不顯示');
  if(directLink!==undefined&&typeof directLink!=='boolean')throw error('直連設定必須是開或關');
  if(activity!==undefined&&typeof activity!=='boolean')throw error('使用時段的記錄必須是開或關');
  const checkedCommand=command!==undefined?commandCheck(command,found):undefined;
@@ -5388,6 +5392,7 @@ function setPreferences(owner,{groupsTab,adminTab,shellTabs,compactThreshold,han
  }
  if(groupsTab!==undefined)state.agentSettings={...state.agentSettings,groupsTab};
  if(adminTab!==undefined)state.agentSettings={...state.agentSettings,adminTab};
+ if(agentAvatars!==undefined)state.agentSettings={...state.agentSettings,agentAvatars};
  if(openView!==undefined)state.agentSettings={...state.agentSettings,openView};
  if(terminalTheme!==undefined)state.agentSettings={...state.agentSettings,terminalTheme};
  if(transcriptSwitch!==undefined)state.agentSettings={...state.agentSettings,transcriptSwitch};
