@@ -6,6 +6,11 @@ const crypto=require('node:crypto');
 
 // The hint line under every such menu.
 const HINT=/(Enter to (confirm|select|continue)|Esc to (cancel|exit|go back|close))/i;
+// Claude Code waiting out a usage limit by itself ("Continuing automatically at 9pm · esc to
+// cancel") is a status line under the input box, not a menu.
+const LIMIT_WAIT=/Continuing automatically\b/i;
+// What Claude Code printed under a prompt in the transcript starts with this; no menu's choice does.
+const OUTPUT='⎿';
 const RULE=/^\s*[─━═╌┄-]{8,}\s*$/;
 const POINTER='❯';
 
@@ -14,7 +19,7 @@ const POINTER='❯';
 function parse(screen){
  const lines=String(screen||'').replace(/\r/g,'').split('\n');
  let hint=-1,fallbackHint=null;
- for(let i=lines.length-1;i>=0&&i>=lines.length-12;i--)if(HINT.test(lines[i])){hint=i;break;}
+ for(let i=lines.length-1;i>=0&&i>=lines.length-12;i--)if(HINT.test(lines[i])){if(LIMIT_WAIT.test(lines[i]))return null;hint=i;break;}
  // A numbered menu with another hint under it, as the plan's "Would you like to
  // proceed?" has ("ctrl+g to edit in VS Code"): read to the end of the screen (an agent waiting on one the chat never showed).
  if(hint<0){
@@ -50,7 +55,7 @@ function parse(screen){
   else if(isOption(l))options.push({label:l.slice(column).trim()});
   else if(options.length)options.at(-1).detail=((options.at(-1).detail||'')+' '+l.trim()).trim();
  }
- if(!options.length||options.length>20)return null;
+ if(!options.length||options.length>20||options.some(o=>o.label.startsWith(OUTPUT)))return null;
  const text=block.slice(0,first).map(l=>l.trimEnd()).join('\n').replace(/^\n+|\n+$/g,'').replace(/\n{3,}/g,'\n\n');
  const [title='',...rest]=text.split('\n');
  const indent=Math.min(...rest.filter(l=>l.trim()).map(l=>l.match(/^ */)[0].length),99);
