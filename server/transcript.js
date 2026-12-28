@@ -382,6 +382,10 @@ function absorb(state, record) {
   if (record.type === 'api-request') { later(state, 'apiAt', record.timestamp); return; }
   const message = record.message;
   if (!message) return;
+  // A local command typed in the terminal (/rate-limit-options, /model) and its output are not
+  // the model at work, so they do not bring back a turn that ended on a usage limit. A command
+  // that hands Claude a prompt opens its turn with that prompt.
+  if (record.type === 'user' && typeof message.content === 'string' && NOT_A_PROMPT.test(message.content.trimStart())) return;
   // A prompt is activity too: a turn that has only just opened is in it.
   later(state, 'lastAt', record.timestamp);
   state.lastError = record.type === 'assistant' && record.isApiErrorMessage === true;
