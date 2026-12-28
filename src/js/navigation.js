@@ -35,6 +35,8 @@ export const TAB_PAGES = {
     {route: '/admin/', path: '/admin', admin: true},
     {route: '/users/', path: '/admin/users', parent: '/admin/', admin: true},
     {route: '/user/', path: '/admin/users/:id', id: ID, parent: '/users/', admin: true},
+    // A member's agent, opened by an admin from its account.
+    {route: '/member-agent/', path: '/admin/member-agents/:id', id: UUID, parent: '/users/', admin: true},
     {route: '/roles/', path: '/admin/roles', parent: '/admin/', admin: true},
     {route: '/role/', path: '/admin/roles/:id', id: ID, parent: '/roles/', admin: true},
     {route: '/agent-templates/', path: '/admin/agent-templates', parent: '/admin/', admin: true},

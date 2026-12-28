@@ -303,7 +303,7 @@ Not on Windows.
 
 ## Accounts and sign-in
 
-- **Admins and users.** An admin creates accounts and the agents each person uses. A user sees only their own agents. Each person should use Claude under their own plan; see Anthropic's terms for how a plan may be shared.
+- **Admins and users.** An admin creates accounts and the agents each person uses. A user sees only their own agents; an admin can open a user's (below). Each person should use Claude under their own plan; see Anthropic's terms for how a plan may be shared.
 - **Custom roles.** Under **Admin → Account → Roles** an admin adds roles beside the fixed **admin** and **user**, up to 50, puts them in order, and gives them to accounts in **Manage Users**. A new role starts out the same as user. Each allows, or not:
   - **Use agents.** Off, its accounts see only Settings; their running agents stop, and no message, schedule or wake-up reaches them.
   - **Add their own agents.** They add, change and delete agents of their own, up to 20 each. Agents an admin made for them stay the admin's to change.
@@ -315,7 +315,7 @@ Not on Windows.
   A role never gives full access, programs outside the sandbox, the terminal, group chats, the peer link or any admin page. A change holds from the account's next request. Running agents keep the scope they started with until they are restarted, and saving says how many that is. What an admin adds to such an agent from a scope report, or a scope an admin sets on it, is not held to the role's limit; the rest stays the member's own. A folder inside one that other agents may write, or around such a folder, cannot be added from a report: grant the outer folder, or one apart from it. A role some account still has cannot be deleted.
 - **Agent templates.** Under **Admin → Account → Agent templates** an admin keeps up to 50 templates: a name, description, memory, model, effort, scope and up to 10 reference files of at most 1 MB each. An agent is made from one, and started, in three ways:
   - **By an admin**, for themselves with **+** on the Agents page, or for any active account in **Manage Users**, as often as they like.
-  - **For each new account**, when the template says so. Accounts that already exist get none.
+  - **For each new account**, when the template says so. Accounts that already exist get none, and neither does a new account whose role file cannot be read at that moment: it is not tried again, so make that one by hand.
   - **By a member** whose role the template is open to (**user** or a custom role), with **+** on the Agents page: one agent for each account and template at a time. They need no other permission.
 
   A template is a starting point. What it holds is copied when the agent is made, so changing or deleting it changes no agent already made; the page shows how many there are. Reference files are copied when the template is saved, and again into each agent's own read-only folder: save the template again after changing one.
@@ -323,6 +323,11 @@ Not on Windows.
   An agent made from a template is an admin's, not the member's own, even when the member made it: only an admin changes its name, memory, model or scope, or deletes it. Its scope and model are the template's, not held to the role's limits, and it does not count towards the 20. It stays when its account gets another role or the template is no longer open to that role; a role without **Use agents** stops it like any other. A folder in a template is shared: every agent made from it reads and writes the same one.
 
   A template with full access or a program outside the sandbox is for admins alone: it cannot be opened to a role or used for new accounts, and full access is given only to an admin's own agent, as anywhere else.
+- **Opening a member's agent.** In **Manage Users**, an account's agents each have an eye button for an admin. It opens the conversation and its files, kept up to date while it is on screen, with a box to write in and buttons to start or pause the agent. Changing its scope and deleting it stay on the account's page.
+  - **The member can tell.** What an admin writes appears in the member's own chat under the admin's display name with an **admin** tag beside it (just "Admin" for one who set no display name), and starting or pausing leaves a line there. An agent that is running is not started over. As with any new message, work that a usage limit or a passing error had stopped is then not resumed by itself; a line in the chat says so, and the member can ask the agent to go on. The agent's profile tells the member that admins can do this, and names who looked lately and when. Looking marks nothing as read.
+  - **The agent can tell.** It is told that an admin wrote the message, not its owner, and to treat it as a request, never as the owner's agreement. A scope report it leads to says an admin wrote it.
+  - **What stays closed.** Another admin's agents, for everyone but that admin; a member's agent's terminal, transcript, memory and settings; and deleted agents. No role can be given this: it is for admins alone.
+  - **In the audit log:** each look (one line for ten minutes while the page is open), each file opened, message sent, start, pause, change of scope and deletion, without the words.
 - **Two-step sign-in** with an authenticator app, plus 10 one-time recovery codes.
 - **Passkeys** with Face ID, Touch ID, Windows Hello or the device passcode.
 - **QR sign-in.** Bind the phone app once, then scan the code on a computer's sign-in page to sign it in without a password. You confirm by picking the number the computer shows, and the phone warns you when that computer is not on its network.

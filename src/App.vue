@@ -98,13 +98,13 @@
         <!-- A phone held sideways: a rail of its own on the right, with the same tabs; the
              bottom bar below stays exactly as it is, only hidden there, so turning upright
              gives it back untouched. -->
-        <nav v-show="!embedded&&!(active==='view-chat' && (workspace.selected.value||workspace.atStart.value))&&!(active==='view-groups' && viewingGroup)&&!(active==='view-terminal' && viewingHost && !listDetailActive)" ref="railRef" class="landscape-rail" @pointerdown="railDown" @pointermove="railMove" @pointerup="railUp" @pointercancel="railCancel">
+        <nav v-show="!embedded&&!(active==='view-chat' && (workspace.selected.value||workspace.atStart.value))&&!(active==='view-groups' && viewingGroup)&&!(active==='view-admin' && viewingMember)&&!(active==='view-terminal' && viewingHost && !listDetailActive)" ref="railRef" class="landscape-rail" @pointerdown="railDown" @pointermove="railMove" @pointerup="railUp" @pointercancel="railCancel">
           <a v-for="tb in tabs" :key="tb.key" class="landscape-rail-tab" :class="{ active: (railHover || active) === tb.id }" :data-rail-tab="tb.id" href="#" :aria-label="t(tb.labelKey)" @click.prevent>
             <i v-if="tb.svg" class="icon" v-html="tb.svg"></i><i v-else class="icon" :class="tb.iconClass">{{ tb.icon }}</i>
             <span v-if="tb.key === 'view-chat' && unreadTotal" class="badge color-red rail-unread">{{ unreadLabel(unreadTotal) }}</span>
           </a>
         </nav>
-        <div v-show="!embedded&&!(active==='view-chat' && (workspace.selected.value||workspace.atStart.value))&&!(active==='view-groups' && viewingGroup)&&!(active==='view-terminal' && viewingHost && !listDetailActive)" class="toolbar-layout-wrapper toolbar-menu">
+        <div v-show="!embedded&&!(active==='view-chat' && (workspace.selected.value||workspace.atStart.value))&&!(active==='view-groups' && viewingGroup)&&!(active==='view-admin' && viewingMember)&&!(active==='view-terminal' && viewingHost && !listDetailActive)" class="toolbar-layout-wrapper toolbar-menu">
           <div class="toolbar-views__toolbar-sticky__bg"></div>
           <div class="toolbar-views__toolbar-sticky__gradient-bg"></div>
           <div
@@ -165,6 +165,7 @@ import { AGENTS_TAB, GROUPS_TAB, agentsSide, groupsInAgents } from './js/agentsS
 import { adminTab, groupsTab } from './js/agentPreferences.js';
 import { addressFor, screenFor } from './js/appUrl.js';
 import { viewingGroup } from './js/groups.js';
+import { viewingMember } from './js/adminView.js';
 import { viewingHost } from './js/hostView.js';
 import { scheduleFocus } from './js/schedules.js';
 import {useTheme} from './theme.js';

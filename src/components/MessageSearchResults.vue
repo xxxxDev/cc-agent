@@ -9,7 +9,7 @@
   <f7-block v-else-if="!hits.length" class="message-search-state">{{ct('聊天記錄裡找不到')}}</f7-block>
   <f7-list v-else inset media-list class="message-search-list">
    <f7-list-item v-for="h in hits" :key="h.messageId" link="#" :data-message-id="h.messageId" @click="$emit('pick',h)">
-    <template #title><span class="message-search-who">{{h.role==='user'?ct('你'):h.role==='relay'?(h.relay?.direction==='out'?ct('傳給 '):ct('來自 '))+(h.relay?.peerName||''):h.title}}</span><span v-if="showTitle&&h.role==='relay'" class="message-search-agent"> · {{h.title}}</span><span v-if="showTitle&&h.role==='user'" class="message-search-agent"> · {{h.title}}</span></template>
+    <template #title><span class="message-search-who">{{h.sentBy?h.sentBy.name:h.role==='user'?ct('你'):h.role==='relay'?(h.relay?.direction==='out'?ct('傳給 '):ct('來自 '))+(h.relay?.peerName||''):h.title}}<AdminTag v-if="h.sentBy"/></span><span v-if="showTitle&&h.role==='relay'" class="message-search-agent"> · {{h.title}}</span><span v-if="showTitle&&h.role==='user'" class="message-search-agent"> · {{h.title}}</span></template>
     <template #after>{{when(h.at)}}</template>
     <template #text><span class="message-search-snippet"><template v-for="(part,i) in parts(h.snippet)" :key="i"><mark v-if="part.hit">{{part.text}}</mark><template v-else>{{part.text}}</template></template></span></template>
    </f7-list-item>
@@ -19,6 +19,7 @@
 </template>
 <script setup>
 import {timeLocale} from '../js/i18n.js';
+import AdminTag from './AdminTag.vue';
 import {ref,computed,watch,inject,onBeforeUnmount} from 'vue';
 import {ct,searchTotal} from '../js/agent-i18n.js';
 // searcher: a group's own search, in place of the conversations'.

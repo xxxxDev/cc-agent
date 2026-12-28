@@ -22,6 +22,7 @@ import AccessReportDetailPage from './pages/AccessReportDetailPage.vue';
 import DiagnosticReportsPage from './pages/DiagnosticReportsPage.vue';
 import NavButtonsPage from './pages/NavButtonsPage.vue';
 import AgentTemplatesPage from './pages/AgentTemplatesPage.vue';
+import MemberAgentPage from './pages/MemberAgentPage.vue';
 import DiagnosticReportDetailPage from './pages/DiagnosticReportDetailPage.vue';
 import SecurityPage from './pages/SecurityPage.vue';
 import PeerLinkPage from './pages/PeerLinkPage.vue';
@@ -60,6 +61,8 @@ export default [
 
   // User edit, opened from Manage Users rows.
   { path: '/user/', component: UserEditPage },
+  // One of a member's agents, opened from there.
+  { path: '/member-agent/', component: MemberAgentPage },
   // Custom roles, and one's permissions.
   { path: '/roles/', component: RolesPage },
   { path: '/role/', component: RoleEditPage },

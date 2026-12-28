@@ -108,15 +108,17 @@ app.get('/api/agent-list',(req,res)=>res.json(agents.listPreferences(req.userId)
 // Schedules: everyone sees their own agents'
 // schedules, an admin every agent's; only an admin adds, approves or changes one.
 const scheduleRoutes=[verifyToken,(req,res,next)=>{res.set('Cache-Control','private, no-store');next();}];
+// Who made, changed, approved, ran or deleted one, and on whose agent, is in the audit log.
+const scheduleAudit=(req,action,x,more={})=>{try{require('./services/audit').audit({source:'schedule',action,by:req.userId,byName:req.username,schedule:x.id,name:x.name,agent:x.conversationId,owner:x.owner,...more});}catch(e){console.error('schedule audit:',e.message);}};
 app.get('/api/schedules',...scheduleRoutes,(req,res)=>res.json(agents.schedulesFor(req.userId,req.role)));
-app.post('/api/schedules',...scheduleRoutes,adminOnly,(req,res,next)=>{try{res.status(201).json({schedule:agents.addSchedule(req.body||{})});}catch(e){next(e);}});
-app.patch('/api/schedules/:id',...scheduleRoutes,adminOnly,(req,res,next)=>{try{res.json({schedule:agents.updateSchedule(req.params.id,req.body||{})});}catch(e){next(e);}});
-app.post('/api/schedules/:id/approve',...scheduleRoutes,adminOnly,(req,res,next)=>{try{res.json({schedule:agents.approveSchedule(req.params.id,req.body||{})});}catch(e){next(e);}});
-app.post('/api/schedules/:id/reject',...scheduleRoutes,adminOnly,(req,res,next)=>{try{agents.rejectSchedule(req.params.id);res.json({ok:true});}catch(e){next(e);}});
-app.post('/api/schedules/:id/run',...scheduleRoutes,adminOnly,async(req,res,next)=>{try{res.json({schedule:agents.runScheduleNow(req.params.id,{ownerActive:await require('./scheduleOwners').activeOwners()})});}catch(e){next(e);}});
+app.post('/api/schedules',...scheduleRoutes,adminOnly,(req,res,next)=>{try{const x=agents.addSchedule(req.body||{});scheduleAudit(req,'create',x);res.status(201).json({schedule:x});}catch(e){next(e);}});
+app.patch('/api/schedules/:id',...scheduleRoutes,adminOnly,(req,res,next)=>{try{const x=agents.updateSchedule(req.params.id,req.body||{});scheduleAudit(req,'change',x,{fields:Object.keys(req.body||{})});res.json({schedule:x});}catch(e){next(e);}});
+app.post('/api/schedules/:id/approve',...scheduleRoutes,adminOnly,(req,res,next)=>{try{const x=agents.approveSchedule(req.params.id,req.body||{});scheduleAudit(req,'approve',x);res.json({schedule:x});}catch(e){next(e);}});
+app.post('/api/schedules/:id/reject',...scheduleRoutes,adminOnly,(req,res,next)=>{try{scheduleAudit(req,'reject',agents.rejectSchedule(req.params.id));res.json({ok:true});}catch(e){next(e);}});
+app.post('/api/schedules/:id/run',...scheduleRoutes,adminOnly,async(req,res,next)=>{try{const x=agents.runScheduleNow(req.params.id,{ownerActive:await require('./scheduleOwners').activeOwners()});scheduleAudit(req,'run',x);res.json({schedule:x});}catch(e){next(e);}});
 app.get('/api/schedule-checks',...scheduleRoutes,adminOnly,(req,res)=>res.json({checks:agents.scheduleCheckList()}));
 app.post('/api/schedules/:id/test',...scheduleRoutes,adminOnly,async(req,res,next)=>{try{res.json({result:await agents.testSchedule(req.params.id)});}catch(e){next(e);}});
-app.delete('/api/schedules/:id',...scheduleRoutes,adminOnly,(req,res,next)=>{try{agents.removeSchedule(req.params.id);res.json({ok:true});}catch(e){next(e);}});
+app.delete('/api/schedules/:id',...scheduleRoutes,adminOnly,(req,res,next)=>{try{scheduleAudit(req,'delete',agents.removeSchedule(req.params.id));res.json({ok:true});}catch(e){next(e);}});
 app.patch('/api/agent-list',(req,res,next)=>{try{res.json(agents.setListPreferences(req.userId,req.body));}catch(e){next(e);}});
 app.patch('/api/preferences',(req,res,next)=>{try{res.json(agents.setPreferences(req.userId,req.body));}catch(e){next(e);}});
 // The admin page's subagent setting put into effect now on the agents it lists (still pending only).
@@ -198,7 +200,7 @@ app.get('/api/conversations',(req,res,next)=>{try{res.json({conversations:agents
 app.use('/api/archived-agents',verifyToken,adminOnly);
 const deletedAgents=async()=>({retentionDays:agents.archiveRetentionDays(),agents:await named(agents.archivedList())});
 app.get('/api/archived-agents',async(req,res,next)=>{try{res.json(await deletedAgents());}catch(e){next(e);}});
-app.post('/api/archived-agents/:id/restore',(req,res,next)=>{try{const c=agents.restoreArchived(req.params.id);res.json(agents.publicView(c));}catch(e){next(e);}});
+app.post('/api/archived-agents/:id/restore',(req,res,next)=>{try{const c=agents.restoreArchived(req.params.id);const {id,title,phase,access}=agents.publicView(c);res.json({id,title,phase,access});}catch(e){next(e);}});
 app.post('/api/archived-agents/:id/purge',async(req,res,next)=>{try{agents.purgeArchived(req.params.id);res.json(await deletedAgents());}catch(e){next(e);}});
 app.post('/api/archived-agents/:id/keep',async(req,res,next)=>{try{agents.keepArchived(req.params.id,req.body?.keep);res.json(await deletedAgents());}catch(e){next(e);}});
 // Agents are an admin's to create and delete: an account's agents listed,
@@ -226,7 +228,56 @@ const account=(needActive)=>(req,res,next)=>{
   next();
  });
 };
-app.get('/api/agent-admin/users/:uid/agents',...adminOnlyChain,account(false),(req,res)=>res.json({conversations:agents.list(req.params.uid)}));
+// What that page shows of them and nothing else, another admin's too; what is said in them, and
+// how their work stands, is read below, where it is audited.
+const agentsOfAccount=uid=>agents.list(uid).map(({id,title,phase,access})=>({id,title,phase,access}));
+app.get('/api/agent-admin/users/:uid/agents',...adminOnlyChain,account(false),(req,res)=>res.json({conversations:agentsOfAccount(req.params.uid)}));
+// An admin at a member's agent: reading it, writing into it, starting and pausing it. Only a
+// member's, by the role its account has now: another admin's stays theirs, and one's own is on
+// one's own list. What is written is marked as the admin's from the sign-in (agentStore sentBy);
+// reading marks nothing read and nobody present. Each is in the audit log (source admin-view);
+// the page reads again while it is open, so reading, and each file, is one line for ten
+// minutes, when the agent notes it too for its member (noteAdminView).
+const ADMIN_VIEW='/api/agent-admin/agents/:id',LOOK_MS=10*60_000,looks=new Map();
+const adminAudit=(req,action,x={})=>{const c=req.conversation;require('./services/audit').audit({source:'admin-view',action,by:req.userId,byName:req.username,owner:c.owner,ownerName:req.account?.username,agent:c.id,...x});};
+const memberAgent=needActive=>[...adminOnlyChain,(req,res,next)=>{
+ try{req.conversation=agents.agentOfAnyone(req.params.id);}catch(e){return next(e);}
+ req.params.uid=req.conversation.owner;next();
+},account(needActive),(req,res,next)=>next(req.conversation.owner===req.userId?agents.error('這是你自己的 Agent，請從自己的清單打開。',409):req.account.role==='admin'?agents.error('其他管理員的 Agent 只有他自己能看。',403):undefined)];
+function looked(req,action,x){
+ const key=[req.userId,req.conversation.id,action,x?.fileId].join(' '),now=Date.now();
+ if(now-(looks.get(key)||0)<LOOK_MS)return;
+ for(const [k,at] of looks)if(now-at>=LOOK_MS)looks.delete(k);
+ agents.noteAdminView(req.conversation,{id:req.userId,name:adminName(req)});
+ adminAudit(req,action,x);looks.set(key,now);
+}
+// The name they chose to be shown by, never the one they sign in with (which an account without
+// a display name has for its name).
+const adminName=req=>{const {name,username}=req.principal||{};return name&&name!==username?name:'Admin';};
+app.get(ADMIN_VIEW,...memberAgent(false),(req,res,next)=>{try{
+ const limit=req.query.limit===undefined?undefined:Number(req.query.limit);
+ if(limit!==undefined&&!Number.isInteger(limit))throw agents.error('limit 必須是整數',400);
+ looked(req,'view');
+ const v=agents.adminView(req.conversation,{limit,before:typeof req.query.before==='string'&&req.query.before?req.query.before:undefined});
+ res.set('Cache-Control','private, no-store');
+ res.json({...v,avatar:v.avatar&&v.avatar.replace('/api/conversations/','/api/agent-admin/agents/'),owner:{id:req.account._id,name:req.account.name||req.account.username}});
+}catch(e){next(e);}});
+app.post(ADMIN_VIEW+'/messages',...memberAgent(true),(req,res,next)=>{try{
+ const sent=agents.sendByAdmin(req.conversation,req.body?.text,req.body?.requestId,{id:req.userId,name:adminName(req)});
+ adminAudit(req,'send',{messageId:sent.id});
+ res.json({id:sent.id});
+}catch(e){next(e);}});
+// What the member's own start and pause do; audited when they fail too, since a start may
+// have stopped a session first. One that runs is not started over. A paused one the member may start again.
+const control=(action,run)=>(req,res,next)=>{
+ let failed=null;
+ try{run(req.conversation);agents.noteAdminControl(req.conversation,action,adminName(req));}catch(e){failed=e;}
+ adminAudit(req,action,failed?{failed:failed.status||500}:{});
+ if(failed)return next(failed);
+ res.json({ok:true});
+};
+app.post(ADMIN_VIEW+'/start',...memberAgent(true),control('start',agents.startStopped));
+app.post(ADMIN_VIEW+'/pause',...memberAgent(false),control('pause',c=>{agents.stop(c);c.pausedByOwner=true;agents.save(c);}));
 // Templates (agentStore.js saveTemplate, provision): an admin's to keep; an agent made from one
 // for an account by an admin, or for oneself where the template is open to one's role.
 const templateAudit=(req,action,x)=>require('./services/audit').audit({source:'agent-template',action,by:req.userId,byName:req.username,...x});
@@ -240,9 +291,9 @@ const make=(own,ownerOf)=>(req,res,next)=>{try{
 }catch(e){next(e);}};
 app.post('/api/agent-templates/:id/agents',make(true,req=>req.userId));
 app.post('/api/agent-admin/users/:uid/agents',...adminOnlyChain,account(true),make(false,req=>req.params.uid));
-app.post('/api/agent-admin/users/:uid/agents/:cid/archive',...adminOnlyChain,account(false),(req,res,next)=>{try{agents.archiveFor(req.params.uid,req.params.cid);res.json({conversations:agents.list(req.params.uid)});}catch(e){next(e);}});
+app.post('/api/agent-admin/users/:uid/agents/:cid/archive',...adminOnlyChain,account(false),(req,res,next)=>{try{req.conversation=agents.archiveFor(req.params.uid,req.params.cid);adminAudit(req,'delete');res.json({conversations:agentsOfAccount(req.params.uid)});}catch(e){next(e);}});
 // Setting any agent's scope outright: how a grant is narrowed or taken back.
-app.put('/api/agent-admin/users/:uid/agents/:cid/access',...adminOnlyChain,account(false),(req,res,next)=>{try{agents.setAccessFor(req.params.uid,req.params.cid,req.body?.access,req.role);res.json({conversations:agents.list(req.params.uid)});}catch(e){next(e);}});
+app.put('/api/agent-admin/users/:uid/agents/:cid/access',...adminOnlyChain,account(false),(req,res,next)=>{try{const {access}=agents.setAccessFor(req.params.uid,req.params.cid,req.body?.access,req.role);req.conversation=agents.get(req.params.cid,req.params.uid);adminAudit(req,'scope',{access});res.json({conversations:agentsOfAccount(req.params.uid)});}catch(e){next(e);}});
 app.post('/api/conversations',(req,res,next)=>{try{const c=req.role==='admin'?agents.create(req.userId,req.body,req.role):agents.createOwn(req.userId,req.body);
  // start:false makes the agent without running it: a session carried over can be created while it is still open
  // elsewhere and started later, from the profile.
@@ -314,7 +365,14 @@ app.delete('/api/conversations/:id/uploads/:uploadId',own,(req,res,next)=>{try{a
 // application/octet-stream. Only the video kinds; nosniff keeps it from being read as
 // anything else. Every other request is the download it always was.
 const VIDEO_TYPES={'.mp4':'video/mp4','.m4v':'video/mp4','.mov':'video/quicktime','.webm':'video/webm'};
-app.get('/api/conversations/:id/attachments/:fileId',own,(req,res,next)=>{try{const file=attachments.location(agents.stateRoot,req.conversation,req.params.fileId);res.set('Cache-Control','private, no-store');
+// A file on a message of a member's agent, for an admin: the same answers as its owner's own.
+const fileSeen=(req,res,next)=>{try{
+ const {fileId}=req.params;
+ if(!req.conversation.messages.some(m=>(m.attachments||[]).some(a=>a.id===fileId&&a.removed!==true)))throw agents.error('Attachment not found',404);
+ looked(req,'file',{fileId});next();
+}catch(e){next(e);}};
+const both=(tail,run)=>{app.get('/api/conversations/:id'+tail,own,run);app.get(ADMIN_VIEW+tail,...memberAgent(false),fileSeen,run);};
+both('/attachments/:fileId',(req,res,next)=>{try{const file=attachments.location(agents.stateRoot,req.conversation,req.params.fileId);res.set('Cache-Control','private, no-store');
  const kind=req.query.as==='video'&&VIDEO_TYPES[require('node:path').extname(String(file.meta.name||'')).toLowerCase()];
  if(kind){res.set('X-Content-Type-Options','nosniff');res.set('Content-Disposition','inline');return res.sendFile(file.path,{headers:{'Content-Type':kind}});}
  res.set('Content-Type','application/octet-stream');res.download(file.path,file.meta.name);}catch(e){next(e);}});
@@ -333,7 +391,7 @@ app.get('/api/conversations/:id/attachments/:fileId/thumb',own,async(req,res,nex
 // A HEIC or HEIF as a JPEG every browser draws (fileThumbs.js), for a file a message
 // holds: this chat's, or one this agent posted to a group. None to give (not a Mac, unreadable) is a
 // 404, and the page shows the file itself where the browser can.
-app.get('/api/conversations/:id/attachments/:fileId/picture',own,async(req,res,next)=>{try{
+both('/attachments/:fileId/picture',async(req,res,next)=>{try{
  const c=req.conversation,fileId=req.params.fileId,file=attachments.location(agents.stateRoot,c,fileId);
  if(file.meta.posted!==true&&!c.messages.some(m=>(m.attachments||[]).some(a=>a.id===fileId&&a.removed!==true)))throw agents.error('Attachment not found',404);
  const out=await fileThumbs.picture({dir:attachments.directory(agents.stateRoot,c),folder:attachments.thumbsDirectory(agents.stateRoot,c),id:fileId,name:file.meta.name,source:file.path});
@@ -356,7 +414,7 @@ app.get('/api/conversations/:id/attachments/:fileId/picture',own,async(req,res,n
 // can send out what the page itself holds or what is typed into it, nothing of this site.
 const PAGE_CSP=["sandbox allow-scripts","default-src 'none'","script-src 'unsafe-inline'","style-src 'unsafe-inline'","img-src data: blob:","media-src data: blob:","font-src data:","form-action 'none'","base-uri 'none'","webrtc 'block'","frame-ancestors 'self'"].join('; ');
 const PAGE_MAX=8*1024*1024,pageFs=require('node:fs');
-app.get('/api/conversations/:id/attachments/:fileId/page',own,(req,res,next)=>{try{
+both('/attachments/:fileId/page',(req,res,next)=>{try{
  if(req.get('sec-fetch-dest')!=='iframe')return res.status(403).json({message:'This page is shown inside the preview only'});
  const file=attachments.location(agents.stateRoot,req.conversation,req.params.fileId);
  if(!/\.html?$/i.test(file.meta.name))return res.status(415).json({message:'Not an HTML file'});
@@ -383,7 +441,9 @@ app.delete('/api/conversations/:id/files/:fileId',own,(req,res,next)=>{try{
 }catch(e){next(e);}});
 app.delete('/api/conversations/:id/attachments/:fileId',own,(req,res,next)=>{try{attachments.remove(agents.stateRoot,req.conversation,req.params.fileId);res.json({ok:true});}catch(e){next(e);}});
 // An agent's picture: whoever can open the agent sees it, only an admin changes it. The address carries a version, so it is kept.
-app.get('/api/conversations/:id/avatar',own,(req,res,next)=>{try{const file=agents.avatarLocation(req.conversation);res.set('Cache-Control','private, max-age=31536000, immutable');res.set('X-Content-Type-Options','nosniff');res.type(file.type);res.sendFile(file.path);}catch(e){next(e);}});
+const avatarOf=(req,res,next)=>{try{const file=agents.avatarLocation(req.conversation);res.set('Cache-Control','private, max-age=31536000, immutable');res.set('X-Content-Type-Options','nosniff');res.type(file.type);res.sendFile(file.path);}catch(e){next(e);}};
+app.get('/api/conversations/:id/avatar',own,avatarOf);
+app.get(ADMIN_VIEW+'/avatar',...memberAgent(false),avatarOf);
 app.post('/api/conversations/:id/avatar',adminOnly,own,express.raw({type:()=>true,limit:agents.AVATAR_MAX_BYTES}),(req,res,next)=>{try{agents.setAvatar(req.conversation,req.body);res.json(agents.publicView(req.conversation,true));}catch(e){next(e);}});
 app.delete('/api/conversations/:id/avatar',adminOnly,own,(req,res,next)=>{try{agents.clearAvatar(req.conversation);res.json(agents.publicView(req.conversation,true));}catch(e){next(e);}});
 app.post('/api/conversations/:id/messages',(req,res,next)=>{try{const c=agents.get(req.params.id,req.userId);const mentions=agents.mentionsFor(req.userId,req.body.mentions,req.body.text,c);const sent=agents.send(c,req.body.text,req.body.requestId,req.body.attachmentIds,{...(mentions.length?{mentions}:{}),...(req.body.replyTo!==undefined?{replyTo:req.body.replyTo}:{})});

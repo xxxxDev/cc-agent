@@ -41,6 +41,8 @@
   <f7-block-footer v-if="!detail.sessionModel">{{ct('既有 session 沿用原設定，儲存模型設定後套用。')}}</f7-block-footer>
   </template>
   <f7-block-footer v-else-if="!manages(detail)">{{ct('Agent 設定由管理員調整；如需變更，請聯絡 CC Agent 管理員。')}}</f7-block-footer>
+  <!-- What an admin may do here, and who has looked (server/agentStore.js noteAdminView). -->
+  <f7-block-footer v-if="user?.role!=='admin'" class="admin-views">{{ct('CC Agent 的管理員可以查看這個 Agent 的對話和檔案、傳訊息給它、啟動或暫停它。')}} {{detail.adminViews?.length?ct('最近查看過的管理員：')+listJoin(detail.adminViews.map(v=>v.name+' '+viewedAt(v.at))):ct('還沒有管理員查看過。')}}</f7-block-footer>
   <!-- Messages with agents of a paired machine: an admin opens the agent, ticks which agents there it may hear from and write to,
        and may let its replies go back without being read first. Saved together, by its
        own save button, not the profile's: widening it asks for the admin's password again. -->
@@ -71,7 +73,8 @@ import {inject,computed,ref,watch,onBeforeUnmount} from "vue";
 import {api} from "../js/api.js";
 import {adminProblem,withAdminAgain} from "../js/adminAgain.js";
 import {f7} from "framework7-vue";
-import {compactCount,compactPolicy,autoCompactLabel,autoCompactFollow} from "../js/agent-i18n.js";
+import {compactCount,compactPolicy,autoCompactLabel,autoCompactFollow,listJoin} from "../js/agent-i18n.js";
+import {timeLocale} from "../js/i18n.js";
 import {compactThreshold,wrapUp,autoCompactPresets} from "../js/agentPreferences.js";
 import {editSubagents,subagentLabel} from "../js/subagentDialog.js";
 import {conflictText} from "../js/profileSave.js";
@@ -136,7 +139,8 @@ export default {components:{AgentProfileFields,AgentDiagnostics,GlassDropdown},d
   if(w.infoOpen.value){await w.closeProfile();if(w.infoOpen.value)return;}
   openAgentReports(id,title);
  }
- return {...w,defaultAvatar,avatarShape,conflictText,openReports,
+ const viewedAt=at=>new Date(at).toLocaleString(timeLocale(),{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
+ return {...w,viewedAt,listJoin,defaultAvatar,avatarShape,conflictText,openReports,
   peerDraft,peerDirty,peerChoices,peerTicked,peerTick,savePeer,
   peerEligible:computed(()=>w.detail.value?.peerLink?.eligible!==false),
   peerWhy:computed(()=>{const why=w.detail.value?.peerLink?.why;return why?w.ct(PEER_WHY[why]||why):'';}),

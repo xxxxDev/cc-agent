@@ -67,7 +67,7 @@
           <div><dt>Agent</dt><dd>{{ plain(r.agentTitle) }}<template v-if="r.agentArchived"> {{ ct('（已封存）') }}</template></dd></div>
           <div><dt>{{ ct('第幾代') }}</dt><dd>{{ r.generation }}</dd></div>
           <div><dt>{{ ct('時間') }}</dt><dd>{{ reportTime(r.at) }}</dd></div>
-          <div v-if="r.messageExcerpt"><dt>{{ ct('當時的對話') }}</dt><dd>{{ plain(r.messageExcerpt) }}</dd></div>
+          <div v-if="r.messageExcerpt"><dt>{{ ct('當時的對話') }}</dt><dd><template v-if="r.messageBy">{{ plain(r.messageBy) }}<AdminTag /> · </template>{{ plain(r.messageExcerpt) }}</dd></div>
         </dl>
       </section>
 
@@ -129,6 +129,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import { f7 } from 'framework7-vue';
+import AdminTag from './AdminTag.vue';
 import { api } from '../js/api.js';
 import { ct, labelled } from '../js/agent-i18n.js';
 import { isNotice, grantable, riskyFolder, reportMeta, reportKind, reportTime, listOrNone, digestLine, overflowLines, capLines, notNeeded, plain } from '../js/access-reports.js';

@@ -42,7 +42,7 @@
         <f7-list inset class="cc-settings-list user-agents">
           <f7-list-item v-for="c in agents" :key="c.id" link :title="c.title" :after="phaseLabel(c.phase)" @click.prevent="editAccess(c)">
             <template #media><f7-icon f7="bubble_left" /></template>
-            <template #content-end><f7-link icon-only icon-f7="trash" color="red" class="user-agent-remove" :aria-label="ct('刪除 Agent') + ' ' + c.title" @click.stop="archiveAgent(c)" /></template>
+            <template #content-end><f7-link v-if="user.role !== 'admin'" icon-only icon-f7="eye" class="user-agent-view" :aria-label="ct('查看對話') + ' ' + c.title" @click.stop="viewAgent(c)" /><f7-link icon-only icon-f7="trash" color="red" class="user-agent-remove" :aria-label="ct('刪除 Agent') + ' ' + c.title" @click.stop="archiveAgent(c)" /></template>
           </f7-list-item>
           <f7-list-item v-if="!agents.length" :title="ct('還沒有 Agent')" />
           <f7-list-item v-if="templates.length && lifecycleStatus === 'active'" link no-chevron class="user-agent-from-template" :title="ct('從範本建立')" @click.prevent="templatesPoint = { clientX: $event.clientX, clientY: $event.clientY }"><template #media><f7-icon f7="plus" /></template></f7-list-item>
@@ -172,6 +172,7 @@ async function saveAccess() {
     toast(ct('範圍已保存，執行中的 Agent 會重新連線'));
   } catch (err) { f7.dialog.alert(err.message); } finally { accessSaving.value = false; }
 }
+const viewAgent = (c) => f7.views.get('#view-admin').router.navigate(`/member-agent/?id=${c.id}`);
 function archiveAgent(c) {
   f7.dialog.confirm(ct('停止這個 Agent 並從這位使用者的清單移除？它的紀錄會留在這台電腦上，直到依保留設定清除。'), ct('刪除 Agent'), async () => {
     try {
@@ -379,6 +380,9 @@ function purgeUser() {
 <style scoped>
 .danger-row :deep(.item-title) {
   color: #ff3b30;
+}
+.user-agent-view {
+  margin-right: 14px;
 }
 .muted {
   color: #8e8e93;

@@ -64,7 +64,7 @@
             <div v-if="r.error">⛔ {{ excerpt(r.error) }}</div>
             <!-- More refused in the same turn than were filed: how many, and their first lines. -->
             <div v-if="r.overflow?.count" class="report-overflow">➕ {{ labelled(ct('同一輪另有'), `${r.overflow.count} ${ct('次')}`) }}<span v-for="(line, i) in overflowLines(r.overflow).slice(0, 5)" :key="i" class="report-overflow-line">{{ excerpt(line, 100) }}</span><span v-if="overflowLines(r.overflow).length > 5" class="report-overflow-line">…</span></div>
-            <div v-if="r.messageExcerpt">💬 {{ excerpt(r.messageExcerpt, 80) }}</div>
+            <div v-if="r.messageExcerpt">💬 <template v-if="r.messageBy">{{ plain(r.messageBy) }}<AdminTag /> · </template>{{ excerpt(r.messageExcerpt, 80) }}</div>
             <div v-if="r.explanation" class="report-reason">🗣 {{ excerpt(r.explanation.why, 100) }}</div>
             <div v-if="notNeeded(r)" class="report-not-needed">{{ ct('Agent 說不需要') }}</div>
             <div v-if="r.formerlySelfResolved" class="report-former">{{ ct('原本標為 Agent 已自行解決，已改回待處理') }}</div>
@@ -83,6 +83,7 @@
 <script setup>
 import { computed, ref } from 'vue';
 import { f7 } from 'framework7-vue';
+import AdminTag from '../components/AdminTag.vue';
 import { api } from '../js/api.js';
 import { ct, labelled, listJoin } from '../js/agent-i18n.js';
 import { isNotice, reportMeta, reportKind, reportTime, excerpt, agentSummaries, digestLine, agentOption, summaryCounts, notNeeded, plain, escapeHtml, overflowLines } from '../js/access-reports.js';

@@ -69,10 +69,10 @@ import {ct} from '../js/agent-i18n.js';
 import {renderMarkdown} from '../js/markdown.js';
 import {isHeic} from '../js/pictureFiles.js';
 import {saveFile as keepFile,sharesFiles,fetchBlob} from '../js/saveFile.js';import {saveWithProgress,downloadText} from '../js/saveWithProgress.js';
-const props=defineProps({file:Object,conversationId:String});
+const props=defineProps({file:Object,conversationId:String,attachmentRoot:String});
 const imageUrl=ref(''),loading=ref(false),error=ref('');let controller;
 // A file chosen but not sent yet is previewed from the device itself (file.local): nothing is fetched and there is nothing to download.
-const url=computed(()=>props.file&&!props.file.local?'/api/conversations/'+(props.file.conversationId||props.conversationId)+'/attachments/'+props.file.id:'');
+const url=computed(()=>props.file&&!props.file.local?(props.attachmentRoot||'/api/conversations/'+(props.file.conversationId||props.conversationId))+'/attachments/'+props.file.id:'');
 const IMAGE=/\.(png|jpe?g|gif|webp|avif|bmp|svg|heic|heif)$/i;
 const isImage=computed(()=>!!props.file&&IMAGE.test(props.file.name));
 // An audio attachment, played in place. The type comes from the name, the bytes from the server.
