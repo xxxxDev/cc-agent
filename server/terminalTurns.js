@@ -99,6 +99,19 @@ function classify(record) {
   return {text: Array.from(text).slice(0, TEXT_MAX).join(''), pictures};
 }
 
+// Whether a record is work a person gave at the terminal, for telling that they took over
+// (transcript.js workStopped). One with no origin at all, as before Claude Code marked them, is
+// judged by the rest; a command run by itself (/compact, a menu) is not work. `expanded`: a meta
+// note taken for the prompt a typed command (a skill) hands Claude; one that says it came from
+// somewhere else (another session, a notice, the channel) is not.
+function work(record, expanded = false) {
+  if (expanded) record = {...record, isMeta: false, turnCompanion: false};
+  const queued = record.type === 'attachment' && record.attachment?.type === 'queued_command' ? record.attachment : null;
+  const typed = classify(queued ? {type: 'user', uuid: record.uuid, isSidechain: record.isSidechain, origin: queued.origin, message: {content: queued.prompt}}
+    : record.origin ? record : {...record, origin: {kind: 'human'}});
+  return !!typed && !RAW_COMMAND.test(typed.text);
+}
+
 const blank = () => ({open: null, events: []});
 function push(state, event) {
   state.events.push(event);
@@ -249,4 +262,4 @@ function command(state, record, text) {
   push(state, {kind: 'prompt', uuid: record.uuid, at: record.timestamp || null, text: typed, pictures: [], sources: [], command: true});
 }
 
-module.exports = {classify, track, blank, EVENTS_MAX, PICTURES_KEPT, PICTURES_MAX};
+module.exports = {classify, work, track, blank, EVENTS_MAX, PICTURES_KEPT, PICTURES_MAX};

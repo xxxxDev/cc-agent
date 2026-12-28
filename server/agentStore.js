@@ -744,6 +744,9 @@ function interrupt(c) {
  permissions.cancel(g);
  // No Stop follows Escape: what the scope refused in the turn is read now (its spool's task).
  wakeScope(c,g);
+ // Nor does a Stop drop the wake waiting on a usage limit, or the look for one: what was typed
+ // at the terminal did not come through send(), and the owner has now stopped it.
+ dropLimitWake(g);
  for(const m of c.messages)if(m.role==='user'&&['queued','delivered'].includes(m.delivery))m.delivery='interrupted';
  delete g.turnOpen;
  if(g.ready)g.phase='ready';
@@ -1148,7 +1151,7 @@ function stop(c) {
  if(g.phase==='stopped'&&!g.dormant&&!g.wokenBySend){
   let changed=false;
   if(c.mode==='claude'&&g.tmuxKillPending){killTmux(g);changed=true;}
-  if(g.limitResume||g.wrapUp){delete g.limitResume;delete g.wrapUp;changed=true;}
+  limitLooks.delete(g);if(g.limitResume||g.wrapUp){delete g.limitResume;delete g.wrapUp;changed=true;}
   if(g.turnOpen){delete g.turnOpen;changed=true;}
   for(const m of c.messages)if(['queued','delivered'].includes(m.delivery)){m.delivery='interrupted';changed=true;}
   if(changed)save(c);
@@ -1165,7 +1168,7 @@ function stop(c) {
  permissions.cancel(g);g.compacting=false;g.compactPending=false;g.manualCompact=false;g.phase='stopped';g.ready=false;g.heartbeat=0;g.token=randomBytes(32).toString('hex');
  // Paused, deleted or restarted: a wake waiting for a usage limit is dropped, so a
  // task the owner stopped is not taken up again.
- delete g.limitResume;delete g.wrapUp;delete g.turnOpen;
+ dropLimitWake(g);delete g.wrapUp;delete g.turnOpen;
  for(const m of c.messages)if(['queued','delivered'].includes(m.delivery)){m.delivery='interrupted';}
  save(c);
 }
@@ -1222,7 +1225,7 @@ function send(c,text,key,attachmentIds=[],extra={}) {
   try{launch(c);}catch(e){try{active(c).lastError=e.message;save(c);}catch{}throw error('Agent 無法啟動，請稍後再試，或請擁有者重新連線。',503);}
  g=active(c);g.wokenBySend=true;add(c,'system','有訊息進來，正在啟動第 '+c.generation+' 代對話。',{notice:'woken'});}
  // Anyone's message wakes it already: the automatic one is not sent after it.
- if(!extra.limitResume)delete g.limitResume;
+ if(!extra.limitResume)dropLimitWake(g);
  // Work goes on: the wrap-up check waits for the next finished answer.
  if(!extra.wrapUp&&!extra.loginNotice&&!extra.relayWait)delete g.wrapUp;
  const m=add(c,'user',text.trim(),{requestId:key,delivery:'queued',...(files.length?{attachments:files}:{}),...extra});
@@ -2846,7 +2849,7 @@ function bridge(c,action,data={}) {
   g.compactPending=false;
   if(g.compacting&&!g.manualCompact){g.compacting=false;g.compactPercent=null;}
   // A turn that ended normally ran on a limit that is back.
-  delete g.limitResume;
+  dropLimitWake(g);
   // A resent Stop cannot end a later new turn; only recent boundaries are kept, never terminal content.
   const stopKey=typeof data.eventKey==='string'?data.eventKey.slice(0,200):'';
   if(stopKey&&(g.stopKeys||[]).includes(stopKey)){
@@ -2948,7 +2951,7 @@ function bridge(c,action,data={}) {
   if(failureKey&&(g.failureKeys||[]).includes(failureKey))return {ok:true};
   if(failureKey)g.failureKeys=[...(g.failureKeys||[]),failureKey].slice(-32);
   // The transcript may have no end for this turn (transcript.js overUnrecorded).
-  g.turnFailedAt=Date.now();
+  g.turnFailedAt=Date.now();limitLooks.delete(g);
   permissions.cancel(g);asksWait(g);delete g.turnOpen;
   delete g.stopReceipt;
   // A failure ends the batch already taken, without dropping questions still queued for the next turn.
@@ -3647,7 +3650,7 @@ function mirrorTerminal(c){
  if(c.archived||c.mode!=='claude')return false;
  const g=active(c);
  if(!g.launchedAt)return false;
- let changed=false;
+ let changed=dropStoppedWake(c,g);
  if(!c.terminalMirror||typeof c.terminalMirror.since!=='string'){c.terminalMirror={since:new Date().toISOString(),seen:[]};changed=true;}
  const found=transcript.terminalEvents(stateRoot,c);
  const from=Math.max(Date.parse(c.terminalMirror.since)||0,g.launchedAt);
@@ -4572,28 +4575,53 @@ const AUTO_FOOTNOTE={apiError:{en:'Continued automatically by CC Agent (passing 
 // The record is looked for again after these waits; after the
 // last, the card is shown all the same, without the wake.
 const LIMIT_LOOKS_MS=[1000,3000,10000];
+// The failure whose record is being looked for, by run. What drops a wake (a message taken, a
+// turn that ended normally, a stop or a restart) drops the look for one too, or a record found
+// late would bring back work the owner had taken over or stopped.
+const limitLooks=new WeakMap();
+const dropLimitWake=g=>{delete g.limitResume;limitLooks.delete(g);};
+// Escape pressed in the terminal itself does not come through interrupt(): once the transcript
+// shows that work typed there after the failure was interrupted, its wake goes the same way. Asked
+// each second (mirrorTerminal), and again right before a card is shown or a wake is sent. A wake and
+// a look each go by the failure they are for: an earlier wake that goes leaves a later failure's look.
+// While it is only 'maybe', nothing is shown or planned and the look stays: the failure's own records
+// may still come and say no. Still 'maybe' at the last look, it was interrupted, unless a message
+// was handed over since.
+const stoppedSince=(c,failedAt,look=0)=>transcript.workStopped(stateRoot,c,failedAt,look<LIMIT_LOOKS_MS.length?0:Date.parse(c.messages.findLast(m=>m.deliveredAt)?.deliveredAt||'')||0);
+function dropStoppedWake(c,g){
+ if(limitLooks.has(g)&&stoppedSince(c,g.turnFailedAt)==='yes')limitLooks.delete(g);
+ if(!g.limitResume||!stoppedSince(c,g.limitResume.failedAt||g.turnFailedAt,LIMIT_LOOKS_MS.length))return false;
+ delete g.limitResume;
+ return true;
+}
+// Asks again after the next wait; false when that was the last look.
+function lookAgain(c,g,look,again){
+ const failed=g.turnFailedAt,mark=look===0?{}:limitLooks.get(g);
+ if(look===0)limitLooks.set(g,mark);
+ if(look>=LIMIT_LOOKS_MS.length)return false;
+ // Still this turn's failure, in the same session, not dropped, with nothing shown for it since.
+ const current=()=>active(c)===g&&limitLooks.get(g)===mark&&g.turnFailedAt===failed&&!g.limitResume&&g.limitCardShown!==failed;
+ setTimeout(()=>{try{if(active(c)===g&&dropStoppedWake(c,g))save(c);if(current()){again(look+1);save(c);}}catch(e){console.error(`usage limit card for ${c.id}: ${e.message}`);}},LIMIT_LOOKS_MS[look]).unref?.();
+ return true;
+}
 function armLimitResume(c,g,data={},look=0){
  if(!/limit|quota|rate/i.test(String(data.error||'')))return;
- const reset=transcript.quotaReset(stateRoot,c);
+ const reset=transcript.quotaReset(stateRoot,c),stopped=stoppedSince(c,g.turnFailedAt,look);
  // Only a reset recorded for this stop: seen in the last quarter hour, still ahead,
  // and within a week.
- if(!reset||!(reset.at>Date.now())||reset.at>Date.now()+8*86400_000||(reset.seen&&reset.seen<Date.now()-15*60_000)){
+ if(stopped||!reset||!(reset.at>Date.now())||reset.at>Date.now()+8*86400_000||(reset.seen&&reset.seen<Date.now()-15*60_000)){
   // A 429 from upstream (retryableError) is not Claude's own limit: it has its own resume.
   if(look===0&&retryableError(data))return;
-  const failed=g.turnFailedAt;
-  // Still this turn's failure, in the same session, with nothing shown for it since.
-  const current=()=>active(c)===g&&g.turnFailedAt===failed&&!g.limitResume&&g.limitCardShown!==failed;
-  if(look<LIMIT_LOOKS_MS.length){
-   setTimeout(()=>{try{if(current()){armLimitResume(c,g,data,look+1);save(c);}}catch(e){console.error(`usage limit card for ${c.id}: ${e.message}`);}},LIMIT_LOOKS_MS[look]).unref?.();
-   return;
-  }
-  g.limitCardShown=failed;
+  if(lookAgain(c,g,look,next=>armLimitResume(c,g,data,next)))return;
+  limitLooks.delete(g);
+  if(stopped)return;
+  g.limitCardShown=g.turnFailedAt;
   add(c,'system',(withoutTryLater(g.lastError)||FAILURE_TEXT.limit[textLang(ownerLanguage(c.owner))]).slice(0,1000),{notice:'limit'});
   g.lastError='';
   return;
  }
- g.limitCardShown=g.turnFailedAt;
- g.limitResume={at:reset.at+LIMIT_RESUME_DELAY_MS};
+ g.limitCardShown=g.turnFailedAt;limitLooks.delete(g);
+ g.limitResume={at:reset.at+LIMIT_RESUME_DELAY_MS,failedAt:g.turnFailedAt};
  const at=new Date(g.limitResume.at),today=new Date(),p2=n=>String(n).padStart(2,'0');
  const when=(at.toDateString()===today.toDateString()?'':`${at.getMonth()+1}/${at.getDate()} `)+`${p2(at.getHours())}:${p2(at.getMinutes())}`;
  // Shown as a card in the conversation, like a schedule's, rather than the error block with its reconnect button: reconnecting
@@ -4627,14 +4655,16 @@ function retryableError(data={}){
  if(kind==='rate_limit'&&said.includes(UPSTREAM_429))return {kind:'rate',delay:30000};
  return null;
 }
-function armErrorResume(c,g,data={}){
+function armErrorResume(c,g,data={},look=0){
  const found=retryableError(data);
  if(!found||c.mode!=='claude')return;
+ if(stoppedSince(c,g.turnFailedAt,look)){if(!lookAgain(c,g,look,next=>armErrorResume(c,g,data,next)))limitLooks.delete(g);return;}
+ limitLooks.delete(g);
  const done=g.errorResumes||0;
  const l=textLang(ownerLanguage(c.owner));
  if(done>=ERROR_RESUME_MAX){g.lastError=(withoutTryLater(g.lastError)+FAILURE_TEXT.errorGaveUp[l](ERROR_RESUME_MAX)).slice(0,1000);return;}
  g.errorResumes=done+1;
- g.limitResume={at:Date.now()+found.delay,apiError:found.kind,session:g.sessionId};
+ g.limitResume={at:Date.now()+found.delay,apiError:found.kind,session:g.sessionId,failedAt:g.turnFailedAt};
  add(c,'system',(withoutTryLater(g.lastError)+FAILURE_TEXT.errorResume[l](done+1,ERROR_RESUME_MAX)).slice(0,1000),{notice:'limit',apiError:found.kind});
  g.lastError='';
 }
@@ -4650,6 +4680,8 @@ function runLimitResumes({now=Date.now(),ownerActive=()=>true}={}){
   if(g.phase==='stopped'||!ownerActive(c.owner)||now>r.at+LIMIT_RESUME_GIVE_UP_MS||r.apiError&&r.session!==g.sessionId){delete g.limitResume;save(c);continue;}
   // Nor into a turn Claude began by itself meanwhile (a task notice, words at its terminal).
   if(!takesMessages(c,g)||g.phase!=='ready'||busyElsewhere(c,g))continue;
+  // Asked after the busy check: one interrupted just now is no longer busy.
+  if(dropStoppedWake(c,g)){save(c);continue;}
   const lang=ownerLanguage(c.owner);
   try{send(c,(r.apiError?ERROR_RESUME_TEXT:LIMIT_RESUME_TEXT)[lang],(r.apiError?'error-resume-':'limit-resume-')+g.sessionId.slice(0,8)+'-'+r.at,[],{limitResume:true,...(r.apiError?{apiError:r.apiError,footnote:AUTO_FOOTNOTE.apiError[lang]}:{footnote:AUTO_FOOTNOTE.limit[lang]})});delete g.limitResume;save(c);}catch{}
  }

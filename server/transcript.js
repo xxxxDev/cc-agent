@@ -137,6 +137,9 @@ const blank = () => ({
   lastAt: null,
   apiAt: null,
   lastError: false,
+  errors: [],
+  work: null,
+  workStopped: null,
   quotaReset: null,
   compactions: [],
   terminal: terminalTurns.blank(),
@@ -241,12 +244,22 @@ const AGENT_WAKE = /^Another Claude session sent a message:\s*<(agent-message|cr
 // prompt of its own: the turn never opened and the page showed the agent idle while
 // it worked.
 const LIMIT_RESUME = /^Your claude\.ai usage limit has reset\. Continue the task/;
+// Who gave the turn under way: `work` is when a person gave it at the terminal, null for any other,
+// and `workStopped` the last such one that was interrupted: when it was given and when it was
+// stopped, and `asked` whether anything at all was asked after it.
+function prompted(state, record, person) {
+  if (record.isSidechain) return;
+  if (state.workStopped) state.workStopped.asked = true;
+  state.work = person ? Date.parse(record.timestamp || '') || 0 : null;
+}
 function trackTurn(state, record) {
   // A Stop hook that blocks the end (CC Agent's own reminder, /goal's condition) writes
   // its feedback first and its summary after, and the model goes on: that summary is not
   // the end.
   if (record.type === 'system' && record.subtype === 'stop_hook_summary' && state.stopBlocked) { state.stopBlocked = false; return; }
-  if (record.type === 'system' && TURN_END.has(record.subtype)) { state.turnOpen = false; state.commandPrompt = false; state.stopBlocked = false; if (record.timestamp) state.turnEndedAt = record.timestamp; return; }
+  if (record.type === 'system' && TURN_END.has(record.subtype)) { state.work = null; state.turnOpen = false; state.commandPrompt = false; state.stopBlocked = false; if (record.timestamp) state.turnEndedAt = record.timestamp; return; }
+  // Typed while a turn ran: from it on, the turn is that person's.
+  if (record.type === 'attachment' && terminalTurns.work(record)) { prompted(state, record, true); return; }
   if (record.type !== 'user' || record.isCompactSummary || record.isVisibleInTranscriptOnly) return;
   const content = record.message?.content;
   if (typeof content === 'string') {
@@ -265,9 +278,10 @@ function trackTurn(state, record) {
     const fromCommand = state.commandPrompt; state.commandPrompt = false;
     // Only the note written with the command: a local one (/model) writes none, and a meta
     // note much later is not its prompt.
-    if (record.isMeta && fromCommand && !NOT_COMMAND_PROMPT.test(text) && (Date.parse(record.timestamp || '') || Date.now()) - fromCommand < COMMAND_PROMPT_MS) { state.turnOpen = true; state.stopBlocked = false; state.turnSince = record.timestamp || null; state.note = null; return; }
+    if (record.isMeta && fromCommand && !NOT_COMMAND_PROMPT.test(text) && (Date.parse(record.timestamp || '') || Date.now()) - fromCommand < COMMAND_PROMPT_MS) { prompted(state, record, terminalTurns.work(record, true) && !LIMIT_RESUME.test(text)); state.turnOpen = true; state.stopBlocked = false; state.turnSince = record.timestamp || null; state.note = null; return; }
     // Claude Code's own notes are meta; so are channel messages, which are prompts.
     if (record.isMeta && !text.startsWith('<channel ') && !AGENT_WAKE.test(text) && !LIMIT_RESUME.test(text)) return;
+    prompted(state, record, terminalTurns.work(record));
     state.turnOpen = true; state.stopBlocked = false;
     // How long the turn has run, as Claude Code's own timer counts it, and what it
     // has said in it so far, both from its start.
@@ -277,10 +291,11 @@ function trackTurn(state, record) {
     // A skill's prompt comes as content blocks, not a string (a skill typed in the
     // terminal).
     const fromCommand = state.commandPrompt; state.commandPrompt = false;
-    if (!NOT_COMMAND_PROMPT.test(content[0].text) && (Date.parse(record.timestamp || '') || Date.now()) - fromCommand < COMMAND_PROMPT_MS) { state.turnOpen = true; state.stopBlocked = false; state.turnSince = record.timestamp || null; state.note = null; }
+    if (!NOT_COMMAND_PROMPT.test(content[0].text) && (Date.parse(record.timestamp || '') || Date.now()) - fromCommand < COMMAND_PROMPT_MS) { prompted(state, record, terminalTurns.work(record, true)); state.turnOpen = true; state.stopBlocked = false; state.turnSince = record.timestamp || null; state.note = null; }
   } else if (Array.isArray(content) && content.some(b => b?.type === 'text' && typeof b.text === 'string' && b.text.startsWith(INTERRUPTED))) {
     state.turnOpen = false; state.stopBlocked = false;
-  }
+    if (!record.isSidechain) { if (state.work) state.workStopped = {given: state.work, at: Date.parse(record.timestamp || '') || 0, asked: false}; state.work = null; }
+  } else if (Array.isArray(content) && terminalTurns.work(record)) prompted(state, record, true);  // typed with a picture
 }
 // Nor does one that ended without end-of-turn records: Claude Code may write none when a
 // turn ends on an API error, nor when its process is replaced, and the page then showed
@@ -389,6 +404,8 @@ function absorb(state, record) {
   // A prompt is activity too: a turn that has only just opened is in it.
   later(state, 'lastAt', record.timestamp);
   state.lastError = record.type === 'assistant' && record.isApiErrorMessage === true;
+  // The last API errors' times, to tell how old a failure is (workStopped below).
+  if (state.lastError && !record.isSidechain && Date.parse(record.timestamp || '') > 0) state.errors = [...state.errors, Date.parse(record.timestamp)].slice(-50);
   // A new prompt starts a new turn, whoever sent it: an agent resumed from a
   // terminal or a channel plugin's session would otherwise report the whole
   // session's tools as "this turn".
@@ -1333,6 +1350,27 @@ function terminalEvents(stateRoot, conversation) {
   const r = currentRun(stateRoot, conversation);
   return r && r !== LATER ? {generation: r.run.number, events: r.state.terminal.events} : null;
 }
+// Whether a person took the agent over at its terminal after a turn that failed, and then
+// interrupted that work: 'yes', 'maybe' or null. `failedAt` is when the failure's StopFailure hook
+// reached CC Agent. Told by what Claude Code wrote: a prompt given after the failure, and the
+// interruption that ended it. An Escape that only closed a menu writes neither, and an interruption
+// of earlier work, or of the failed work itself, is not one.
+// Work given after the hook is 'yes'. The hook can also come after that work was written, or after
+// it was stopped: the work is then later than the last error up to the hook. That looks the same as
+// a newer turn's failure whose own records are not written yet, so it is 'maybe': once they are,
+// their error is later than the work, and the answer is null. When the hooks of other failures came
+// says nothing here: two can be late, each past the next prompt. `handedAt` is given once there is no
+// more waiting: a message handed over since the interruption, with nothing asked after it in the
+// transcript, is the turn that failed, whose records never came.
+// Null while the transcript is still being read.
+function workStopped(stateRoot, conversation, failedAt, handedAt = 0) {
+  const r = currentRun(stateRoot, conversation), stopped = r && r !== LATER ? r.state.workStopped : null;
+  if (!stopped || !(failedAt > 0)) return null;
+  if (stopped.given > failedAt) return 'yes';
+  const errors = r.state.errors.filter(e => e <= failedAt);
+  if (!errors.length || stopped.given <= Math.max(...errors)) return null;
+  return handedAt >= stopped.at && !stopped.asked ? null : 'maybe';
+}
 // When the current run's terminal last ran /model and /effort (ms; 0 for never); null
 // while its transcript is still being read.
 function typedSettings(stateRoot, conversation) {
@@ -1587,4 +1625,4 @@ function sentToAgentsSince(stateRoot, conversation, mark) {
   return {to: [...new Set(to)], mark: now};
 }
 
-module.exports = {sentToAgentsSince, sessionFileExists, transcriptMark, unreceived, terminalEvents, typedSettings, turnEndedSince, workedSince, subagents, lastCompaction, usage, progress, currentWork, quotaReset, waiting, skills, connectors, relays, segment, history, messageCost, priceOf, PRICES, WEB_SEARCH_USD};
+module.exports = {sentToAgentsSince, sessionFileExists, transcriptMark, unreceived, terminalEvents, workStopped, typedSettings, turnEndedSince, workedSince, subagents, lastCompaction, usage, progress, currentWork, quotaReset, waiting, skills, connectors, relays, segment, history, messageCost, priceOf, PRICES, WEB_SEARCH_USD};
