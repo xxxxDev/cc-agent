@@ -1149,6 +1149,8 @@ function createUserNow(req, res) {
           if (insertErr) { adminKept(req); return res.status(500).json({ message: 'Error creating user' }); }
           compactQuietly(usersDB, 'users');
           adminGranted(req, user._id);
+          // What the product makes for a new account (server/productAccountHooks.js). Never fails the account.
+          try { require('../productAccountHooks').onCreated?.(String(user._id), user.username); } catch (err) { console.error(`new account ${user._id}:`, err.message); }
           res.status(201).json({ user: publicUser(user) });
         },
       );

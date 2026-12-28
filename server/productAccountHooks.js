@@ -10,6 +10,8 @@ const agents = () => require('./agentStore');
 const hostsOff = (userId, opts) => { try { require('./hostTerminal').shared().accountOff(userId, opts); } catch (e) { console.error('terminal tab cleanup:', e.message); } };
 
 module.exports = {
+  // An account made: its own project folder, when those are on (server/accountFolders.js).
+  onCreated(userId, username) { require('./accountFolders').ensure(username, userId); },
   // An admin made a member: a member keeps no full-access agent.
   onDemoted(userId) { hostsOff(userId); return agents().clearFullAccessFor(userId); },
   // An account read back as disabled or deleted: everything of its own that runs

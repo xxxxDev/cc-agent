@@ -80,6 +80,8 @@ service.startService({app,port:site.servicePort(),
  onListening:()=>{console.log('CC Agent: http://127.0.0.1:'+site.servicePort());console.log('First sign-in: username admin, password in '+credentials);},
  product(server){
   const agents=require('../server/agentStore.js');
+  // Every account's own project folder, when those are on (server/accountFolders.js).
+  usersDB.find({lifecycleStatus:{$ne:'deleted_tombstone'}},{username:1},(e,users)=>{if(e)return console.error('account folders: users not read:',e.message);require('../server/accountFolders.js').ensureAll(users.map(u=>({username:u.username,id:String(u._id)})));});
   const stopNotifications=require('../server/notifications.js').startNotifications(agents);
   // Storage that nobody asked to keep: conversations archived past the grace period,
   // attachments staged but never sent, and finished checklists past their setting. Swept

@@ -7,6 +7,8 @@ dev-dist/
 server/.env
 server/db/*.db
 server/db/*.db~
+server/db/roles.json*
+server/db/account-folders.json*
 logs/
 
 /.local
