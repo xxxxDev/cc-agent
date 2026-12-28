@@ -13,21 +13,55 @@ const LIMIT_WAIT=/Continuing automatically\b/i;
 const OUTPUT='⎿';
 const RULE=/^\s*[─━═╌┄-]{8,}\s*$/;
 const POINTER='❯';
+const NUMBERED=/^\s*❯ \d+\. \S/;
+const CHOICE=/^\s*(?:❯ )?\d+\. \S/;
+// The input box's borders too: the top one carries the agent's name.
+const BORDER=/^\s*[─━]{3,}(?:.*[─━])?\s*$/;
+// What the input box's first line starts with: a pointer, or ! for a command.
+const BOX_MARK=/^[❯!]/;
+
+// Whether the lowest thing on the screen is the input box (its lower border may not be drawn
+// yet), with `hint`, the lowest line that reads like one, above it, inside it or the status line
+// right under it: a menu with that hint is then an older one, or words in the box. A border that
+// ends the screen under a menu is no box. One around the hint counts only when its lower border
+// is plain, as the box's always is: a question's own last choice can hold the pointer. A menu
+// under an earlier command has its own words before its hint.
+function boxBelow(lines,hint,end){
+ const low=lines.slice(0,end).findLastIndex(l=>BORDER.test(l)),top=lines.slice(0,end).findLastIndex((l,i)=>BORDER.test(l)&&BOX_MARK.test(lines[i+1]));
+ return top>=0&&(hint<top||RULE.test(lines[low])&&!lines.slice(low+1,hint).some(l=>l.trim()));
+}
+
+// Whether the lowest numbered menu stands whole, with `hint`, the lowest line that reads like a
+// hint, not below its choices, so not its own hint: a plain rule, words, then its choices down
+// to the end of the screen. A draft in the input box has no words between the border and
+// the pointer, or its first line starts with the box's own mark.
+// An earlier message or a quoted menu has the box below it, whatever that shows: under the
+// choices a plain border leads to a further choice, and one with a name ends the screen.
+function standsWhole(lines,hint,end){
+ const at=lines.slice(0,end).findLastIndex(l=>NUMBERED.test(l)),rule=lines.slice(0,Math.max(at,0)).findLastIndex(l=>BORDER.test(l));
+ if(at<end-20||rule<0||!RULE.test(lines[rule])||BOX_MARK.test(lines[rule+1]))return false;
+ const all=lines.slice(rule+1,end),after=i=>all.slice(i+1).find(l=>l.trim())||'',first=all.findIndex(l=>CHOICE.test(l)),last=all.findLastIndex(l=>CHOICE.test(l));
+ return first<last&&all.slice(0,first).some(l=>l.trim())&&hint-rule-1<=last
+  &&!all.some(l=>!CHOICE.test(l)&&HINT.test(l)&&LIMIT_WAIT.test(l))
+  &&!all.some((l,i)=>i>first&&BORDER.test(l)&&(RULE.test(l)?!CHOICE.test(after(i)):after(i)));
+}
 
 // {key, title, body, options:[{label}], selected} or null. Only the part of the
 // screen above the hint and below the last rule line is read.
 function parse(screen){
  const lines=String(screen||'').replace(/\r/g,'').split('\n');
  let hint=-1,fallbackHint=null;
- for(let i=lines.length-1;i>=0&&i>=lines.length-12;i--)if(HINT.test(lines[i])){if(LIMIT_WAIT.test(lines[i]))return null;hint=i;break;}
+ let end=lines.length;while(end>0&&!lines[end-1].trim())end--;
+ for(let i=lines.length-1;i>=0&&i>=lines.length-12;i--)if(HINT.test(lines[i])){hint=i;break;}
+ // The menu is the lowest one on the screen: what is above it, the wait or an earlier output
+ // that reads like a hint, is not its, nor are such words in its question or a choice ("Dark (esc to cancel)").
+ // The wait with no menu below it is none, and neither is a choice of one that is not whole.
  // A numbered menu with another hint under it, as the plan's "Would you like to
- // proceed?" has ("ctrl+g to edit in VS Code"): read to the end of the screen (an agent waiting on one the chat never showed).
- if(hint<0){
-  let end=lines.length;while(end>0&&!lines[end-1].trim())end--;
-  const numbered=lines.slice(Math.max(0,end-20),end).some(l=>/^\s*❯ \d+\. \S/.test(l));
-  if(!numbered)return null;
-  hint=end;fallbackHint=lines[end-1].trim();
- }
+ // proceed?" has ("ctrl+g to edit in VS Code"): read to the end of the screen (an agent waiting
+ // on one the chat never showed), and only when it stands whole: a draft or an older menu over
+ // the input box stays text. So does one with its own hint once the box lies below it.
+ if(standsWhole(lines,hint,end)){hint=end;fallbackHint=lines[end-1].trim();}
+ else if(hint<0||boxBelow(lines,hint,end)||LIMIT_WAIT.test(lines[hint])||CHOICE.test(lines[hint]))return null;
  let top=hint-1;
  while(top>=0&&!RULE.test(lines[top]))top--;
  // A question's last choice ("Chat about this") sits under a rule of its own:
