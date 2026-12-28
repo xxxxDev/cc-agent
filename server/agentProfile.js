@@ -55,14 +55,21 @@ function fit(model){return isClaude(model)?model:claudeModels.opus();}
 // break could start a line of its own. Every place that sets one asks titleOf; oneLine is for a
 // name taken from a message, or stored before this was checked.
 const BREAKS=/[\p{Cc}\p{Zl}\p{Zp}]+/gu;
-const oneLine=value=>String(value||'').replace(BREAKS,' ').trim();
+// Format characters that do not show are left out of a name: zero-width ones and ones that turn the
+// direction of the text make one name look like another. A joiner stays where the writing needs it:
+// between two emoji (a family, a profession), beside an Indic vowel sign or virama, and between
+// Arabic letters (Persian). None of these counts a character that is itself left out.
+const JOINS=String.raw`(?<=\p{Extended_Pictographic}[\uFE0F\p{Emoji_Modifier}]*)\u200D(?=\p{Extended_Pictographic})|(?<=(?!\p{Script=Inherited})\p{M})[\u200C\u200D]|[\u200C\u200D](?=(?!\p{Script=Inherited})\p{M})|(?<=(?!\p{Cf})\p{scx=Arab})[\u200C\u200D](?=(?!\p{Cf})\p{scx=Arab})`;
+const UNSEEN=new RegExp(String.raw`(?=\p{Default_Ignorable_Code_Point})(?=\p{Cf})(?!${JOINS})\p{Cf}`,'gu');
+const seen=value=>value.replace(UNSEEN,'');
+const oneLine=value=>seen(String(value||'')).replace(BREAKS,' ').trim();
 // A name as it was stored before names were checked, wherever it is read: one line, what is past
 // the limit cut off and marked, and a nameless agent called what a new one is.
 const NAME_MAX=80,UNNAMED='新的對話';
 function storedName(value){
  const line=oneLine(value);if(line.length<=NAME_MAX)return line||UNNAMED;
  let kept='';for(const ch of line){if((kept+ch).length>=NAME_MAX)break;kept+=ch;}
- return kept.trimEnd()+'…';
+ return oneLine(kept)+'…';
 }
 // The name an agent has, sent back as it is stored or as it is read. A longer one that is only cut
 // to the same is a new name.
@@ -70,7 +77,7 @@ const sameName=(value,stored)=>typeof value==='string'&&!!oneLine(value)&&[oneLi
 function titleOf(value){
  const refuse=message=>{throw Object.assign(new Error(message),{status:400});};
  if(typeof value!=='string')refuse('Agent name must be text');
- const title=value.trim();
+ const title=seen(value).trim();
  if(!title)refuse('請輸入 Agent 名稱，不能空白');
  if(title.length>NAME_MAX)refuse('Agent 名稱最多 80 個字元，請縮短');
  if(title!==title.replace(BREAKS,' '))refuse('名稱只能有一行，不能有換行或控制字元');

@@ -1528,7 +1528,7 @@ function send(c,text,key,attachmentIds=[],extra={}) {
  // The placeholder title becomes the first message, for an agent an admin made
  // untitled; one an earlier build made from a template (templateId) keeps its name, and an
  // admin's words name nobody else's agent.
- if(c.title==='新的對話'&&!c.templateId&&!extra.sentBy)c.title=(agentProfile.oneLine(text)||agentProfile.oneLine(files[0]?.name)).slice(0,28).trim()||'新的對話';
+ if(c.title==='新的對話'&&!c.templateId&&!extra.sentBy)c.title=agentProfile.oneLine((agentProfile.oneLine(text)||agentProfile.oneLine(files[0]?.name)).slice(0,28))||'新的對話';
  // Starting stays starting: the channel's poll hands the queue over once it is ready.
  // A command agent whose message cannot be saved runs nothing and is not left busy: the next one is taken.
  if(g.ready||!woke)g.phase='busy';try{save(c);}catch(e){if(c.mode==='command')endCommandRun(c);throw e;}
