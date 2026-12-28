@@ -3,14 +3,14 @@ import {f7} from 'framework7-vue';
 import {api} from './api.js';
 import {uploadInParts,formatBytes} from './uploadParts.js';
 import {uploadMaxBytes} from './agentPreferences.js';
-export function useAttachmentDrafts(selected,user,busy,ct){
+export function useAttachmentDrafts(selected,user,busy,ct,takes=()=>true){
  const drafts=ref({}),fileInput=ref(null);
  const files=computed(()=>drafts.value[selected.value]||[]);
  const pendingSend=new Map();
  const resize=()=>nextTick(()=>document.querySelector('.chat-page .messagebar')?.f7Messagebar?.resizePage());
  // Files into one conversation's drafts: the open one's (picked, dropped, pasted), or the one
  // an admin hands a diagnostics report to (agent-chat.js handToAgent).
- function addFilesTo(id,list){if(!id||busy.value)return false;const next=[...(drafts.value[id]||[])];for(const file of Array.from(list||[])){if(next.length>=10){f7.dialog.alert(ct('最多 10 個附件'));break;}if(!file.size||file.size>uploadMaxBytes.value){f7.dialog.alert(ct('附件大小須為 1 byte 至 {max}').replace('{max}',formatBytes(uploadMaxBytes.value))+': '+file.name);continue;}next.push({key:crypto.randomUUID(),file,name:file.name,size:file.size,uploadedId:null});}drafts.value[id]=next;pendingSend.delete(id);resize();return true;}
+ function addFilesTo(id,list){if(!id||busy.value)return false;if(!takes(id)){f7.dialog.alert(ct('指令型 Agent 只收文字，不收附件。'));return false;}const next=[...(drafts.value[id]||[])];for(const file of Array.from(list||[])){if(next.length>=10){f7.dialog.alert(ct('最多 10 個附件'));break;}if(!file.size||file.size>uploadMaxBytes.value){f7.dialog.alert(ct('附件大小須為 1 byte 至 {max}').replace('{max}',formatBytes(uploadMaxBytes.value))+': '+file.name);continue;}next.push({key:crypto.randomUUID(),file,name:file.name,size:file.size,uploadedId:null});}drafts.value[id]=next;pendingSend.delete(id);resize();return true;}
  const addFiles=list=>addFilesTo(selected.value,list);
  function pickFiles(e){addFiles(e.target.files);e.target.value='';}
  function dropFiles(e){if(e.dataTransfer?.files?.length)addFiles(e.dataTransfer.files);}

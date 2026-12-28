@@ -31,13 +31,15 @@ const MEMBER_EFFORTS = ['medium', 'high'];
 const ADMIN_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 export const modelLabel = model => claudeLabel(model) || model;
 export const effortLabel = effort => EFFORT_LABELS[effort] || effort;
-// Every agent starts with native claude: one list of its own, beside All and Recent.
+// Every agent starts with native claude: one list of its own, beside All and Recent. Command
+// agents, where there are any, have theirs.
 export const sourceOf = () => 'native';
 export const SOURCES = {
   all: {name: 'All', icon: '/sources/all.svg'},
   // Every agent in one list, the latest active first.
   recent: {name: 'Recent', icon: '/sources/recent.svg'},
   native: {name: 'Claude Code', icon: '/sources/anthropic-native.svg'},
+  command: {name: '指令型 Agent', icon: '/sources/command.svg'},
 };
 // A setting already on the agent stays listed even when the current role could
 // not choose it, so a demoted admin sees what their agent actually runs on rather

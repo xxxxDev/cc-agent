@@ -101,7 +101,11 @@ service.startService({app,port:site.servicePort(),
   try{agents.peerLink.start();}catch(e){console.error('peer link:',e.message);}
   const terminals=require('../server/terminal.js').installTerminal(server);
   return {
-   stop(){stopNotifications();const settled=agents.scopeSettled().catch(e=>console.error('scope reports at stop:',e.message));try{agents.peerLink.stop();}catch{}try{agents.loginShutdown();}catch{}terminals.close();return settled.then(()=>0);},
-   finish(){try{agents.loginShutdown('SIGKILL');}catch{}},
+   stop(){stopNotifications();const settled=agents.scopeSettled().catch(e=>console.error('scope reports at stop:',e.message));try{agents.peerLink.stop();}catch{}try{agents.loginShutdown();}catch{}
+    // A command agent's program is in a process group of its own: it is told to end here, and
+    // given the time to, then ended below.
+    let runs=0;try{runs=agents.stopCommandRuns();}catch(e){console.error('command agents at stop:',e.message);}
+    terminals.close();return settled.then(()=>runs?2000:0);},
+   finish(){try{agents.killCommandRuns();}catch{}try{agents.loginShutdown('SIGKILL');}catch{}},
   };
  }});

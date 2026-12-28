@@ -29,7 +29,7 @@
   <input ref="fileInput" type="file" multiple hidden @change="pickFiles"/>
   <div ref="composer" class="split-composer" :inert="locked">
    <ChatComposer v-if="detail" :highlights="mention.current.value.map(m=>'@'+m.title)" :editor-id="null" v-model:value="draft" :placeholder="ct('輸入訊息…')" :reply="replyDraft" :status="sendStatus" @cancel-reply="replyDraft=null" @keydown="composerKeydown">
-    <template #inner-start><f7-link icon-only icon-f7="plus" class="split-attach" :aria-label="ct('加入附件')" :class="{disabled:sending}" @click="chooseFiles"/></template>
+    <template #inner-start><f7-link v-if="detail.mode!=='command'" icon-only icon-f7="plus" class="split-attach" :aria-label="ct('加入附件')" :class="{disabled:sending}" @click="chooseFiles"/></template>
     <template #before-inner><div v-if="files.length" class="split-drafts" :aria-label="ct('附件')">
      <DraftPictures :files="files" :removable="!sendStatus" :disabled="sending" @open="preview=$event" @remove="removeFile"/>
      <div v-if="!files.every(isDraftPicture)" class="split-draft-files"><template v-for="file in files" :key="file.key">
@@ -160,7 +160,7 @@ watch(()=>props.conversationId,id=>{replyDraft.value=(id&&replyDrafts.get(id))||
 watch(replyDraft,quote=>{const id=props.conversationId;if(!id)return;if(quote)replyDrafts.set(id,quote);else replyDrafts.delete(id);},{flush:'sync'});
 function startReply(quote){if(!quote?.id)return;replyDraft.value=quote;nextTick(()=>{const editor=composer.value?.querySelector('.chat-editor');if(editor&&!f7.device?.ios&&!f7.device?.android)editor.focus();});}
 // The conversation page's own drafts: kept per conversation, uploaded when sent.
-const attachmentDrafts=useAttachmentDrafts(computed(()=>props.conversationId),ref(null),sending,ct);
+const attachmentDrafts=useAttachmentDrafts(computed(()=>props.conversationId),ref(null),sending,ct,()=>detail.value?.mode!=='command');
 const {files,fileInput,pickFiles,dropFiles,pasteFiles,removeFile,chooseFiles,previewDraft,status:sendStatus}=attachmentDrafts;
 
 // The side column, and the Agent Profile in it, the cell's own.
@@ -210,8 +210,8 @@ const typing=computed(()=>(secondClock.value,!locked.value&&(status.awaitingRepl
 const typingText=computed(()=>typing.value?(secondClock.value,status.progressText(detail.value)):'');
 const typingNote=computed(()=>typing.value?(secondClock.value,status.progressNote(detail.value)):'');
 const backgroundText=computed(()=>(secondClock.value,status.backgroundText(detail.value,{locked:locked.value})));
-const canSend=computed(()=>!!(draft.value.trim()||files.value.length)&&!sending.value&&!locked.value&&(detail.value?.phase==='ready'||detail.value?.phase==='busy'&&!detail.value?.compacting||detail.value?.dormant));
-const canInterrupt=computed(()=>detail.value?.mode==='claude'&&detail.value?.phase==='busy'&&!detail.value?.catching&&!detail.value?.compacting&&(secondClock.value,!status.settlingAfterReply(detail.value)));
+const canSend=computed(()=>!!(draft.value.trim()||files.value.length)&&!sending.value&&!locked.value&&(detail.value?.phase==='ready'||detail.value?.phase==='busy'&&!detail.value?.compacting&&detail.value.mode!=='command'||detail.value?.dormant));
+const canInterrupt=computed(()=>['claude','command'].includes(detail.value?.mode)&&detail.value?.phase==='busy'&&!detail.value?.catching&&!detail.value?.compacting&&(secondClock.value,!status.settlingAfterReply(detail.value)));
 
 function toBottom(){nextTick(()=>{const el=scroller.value;if(el)el.scrollTop=el.scrollHeight;});}
 function toLatest(){atBottom.value=true;const el=scroller.value;if(el)el.scrollTo({top:el.scrollHeight,behavior:'smooth'});}

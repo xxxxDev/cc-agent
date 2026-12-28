@@ -23,10 +23,10 @@
    <GlassDropdown :open="thresholdOpen" :point="thresholdPoint" :items="thresholdItems" :selected="thresholdSelected" @close="thresholdOpen=false" @select="chooseThreshold"/>
    <GlassDropdown :open="autoCompactOpen" :point="autoCompactPoint" :items="autoCompactItems" :selected="autoCompactSelected" @close="autoCompactOpen=false" @select="chooseAutoCompact"/>
   </template>
-  <AgentProfileFields :key="detail.id" v-model="profileDraft" :collapsed="false" :fold-text="true" :admin="user?.role==='admin'" :limits="user?.role==='admin'?null:user?.permissions" :readonly="!manages(detail)" :show-access="true" @engine-change="engineNote" :allow-full="user?.role==='admin'">
+  <AgentProfileFields :key="detail.id" v-model="profileDraft" :collapsed="false" :fold-text="true" :admin="user?.role==='admin'" :limits="user?.role==='admin'?null:user?.permissions" :readonly="!manages(detail)" :command="detail.mode==='command'" :show-access="true" @engine-change="engineNote" :allow-full="user?.role==='admin'">
    <!-- This agent's own compact policy, or the one on the Admin tab, above the access scope.
         Every row here is part of the draft, saved with the profile. -->
-   <template v-if="user?.role==='admin'" #before-access><f7-list inset class="cc-settings-list agent-compact">
+   <template v-if="user?.role==='admin'&&detail.mode!=='command'" #before-access><f7-list inset class="cc-settings-list agent-compact">
     <!-- Its subagents' model and effort, or the admin page's, and when its Claude Code
          compacts (issue #12): part of the draft, saved with the rest of the profile, in
          effect at its next start. -->
@@ -37,7 +37,12 @@
     <f7-list-item class="agent-wrap-up" :title="ct('自動收尾檢查')" :footer="wrapUpGlobal?undefined:ct('管理頁的總開關目前是關的，不會送出。')"><template #after><f7-toggle :checked="profileDraft.wrapUp!==false" @toggle:change="setWrapUp"/></template></f7-list-item>
    </f7-list></template>
   </AgentProfileFields>
-  <template v-if="user?.role==='admin'">
+  <!-- A command agent: a new conversation for its program, and whether it may run at all now. -->
+  <template v-if="detail.mode==='command'&&user?.role==='admin'">
+   <f7-list inset class="cc-settings-list"><f7-list-item link no-chevron class="command-fresh" :class="{disabled:busyPhase}" :title="ct('開始新的一串')" :footer="ct('之後的訊息不會帶到先前的內容，聊天記錄會留著。')" @click.prevent="!busyPhase&&freshStart()"><template #media><f7-icon f7="plus_bubble"/></template></f7-list-item></f7-list>
+   <f7-block-footer v-if="!detail.command?.enabled" class="command-off">{{ct('指令型 Agent 目前是關的，請先到管理頁打開。')}}</f7-block-footer>
+  </template>
+  <template v-else-if="user?.role==='admin'">
   <f7-block-footer v-if="!detail.sessionModel">{{ct('既有 session 沿用原設定，儲存模型設定後套用。')}}</f7-block-footer>
   </template>
   <f7-block-footer v-else-if="!manages(detail)">{{ct('Agent 設定由管理員調整；如需變更，請聯絡 CC Agent 管理員。')}}</f7-block-footer>
@@ -178,6 +183,7 @@ export default {components:{AgentProfileFields,AgentDiagnostics,GlassDropdown},d
   stopped:computed(()=>["stopped","error"].includes(w.detail.value?.phase)),
   canStart,
   canRestart,
+  freshStart:()=>f7.dialog.confirm(w.ct('之後的訊息不會帶到先前的內容，聊天記錄會留著。'),w.ct('開始新的一串'),()=>w.action('fresh-start')),
   // Unsaved changes are asked about first: saved, dropped, or the operation not run.
   runAction:async b=>{const go=w.guardOperation?await w.guardOperation(b.key):{later:()=>{}};if(go)b.run(go);},
   // F7's `disabled` class only styles; `off` keeps a greyed-out button inert.
@@ -185,7 +191,7 @@ export default {components:{AgentProfileFields,AgentDiagnostics,GlassDropdown},d
    {key:'start',short:w.ct('啟動'),cls:'agent-start',icon:'play_circle',label:w.ct('啟動'),off:!canStart.value,run:()=>w.action('start')},
    {key:'restart',short:w.ct('重啟'),cls:'agent-restart',icon:'arrow_clockwise_circle',label:w.ct('重啟'),off:!canRestart.value,run:go=>w.restart(go?.later)},
    {key:'pause',short:w.ct('暫停'),icon:'pause_circle',label:w.ct('暫停執行'),off:stopped,run:()=>w.pause()},
-   {key:'handoff',short:w.ct('接續'),icon:'arrow_2_circlepath',label:w.ct('接續到新 session'),off:d.phase==='busy',run:()=>w.handoff()},
+   ...(d.mode==='command'?[]:[{key:'handoff',short:w.ct('接續'),icon:'arrow_2_circlepath',label:w.ct('接續到新 session'),off:d.phase==='busy',run:()=>w.handoff()}]),
    ...(d.mode==='claude'?[{key:'import',short:w.ct('讀取'),icon:'arrow_down_doc',label:w.ct('讀取 session 既有對話'),off:false,run:()=>w.importHistory()},
     {key:'compact',short:w.ct('壓縮'),icon:'arrow_down_right_arrow_up_left',label:w.ct('執行一次 compact'),off:d.phase!=='ready',run:()=>w.action('compact')}]:[]),
    ...(d.mode==='demo'?[{key:'simulate',short:w.ct('模擬'),icon:'arrow_2_circlepath',label:w.ct('模擬一次 compact'),off:false,run:()=>w.action('simulate-compact')}]:[])];})}}};

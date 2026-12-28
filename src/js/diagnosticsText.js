@@ -20,11 +20,12 @@ function assemble(detail,status,trace){
   `Session ID: ${d.sessionId}`,
   `Generation: ${d.generation}`,
   `Status: ${status} (${d.phase})`,
+  ...(d.mode==='command'?[`Command agent: conversation ${d.command?.thread}, ${d.command?.continue?'goes on from '+d.command.continue:'nothing to go on from'}`,...(d.command?.notes?[`Program notes: ${d.command.notes}`]:[]),...(d.command?.leftOut||[]).map(x=>`Read-only folder left out at the last run: ${x.folder} (${x.why})`)]:[
   `Compact: ${d.compactCount} / ${d.threshold||'off (no automatic handoff)'}`,
   `Configured model: ${d.model}`,
   `Configured effort: ${d.effort}`,
   `Session model: ${d.sessionModel||'legacy / unspecified'}`,
-  `Session effort: ${d.sessionEffort||'legacy / unspecified'}`]),
+  `Session effort: ${d.sessionEffort||'legacy / unspecified'}`])]),
   ...(trace?['Recorded diagnostics:',trace]:[]),
   ...(d.unavailable?[]:['Session history:',
   ...(d.runs||[]).map(run=>`  Generation ${run.number}: ${run.sessionId}${run.sessionId===d.sessionId?' (current)':''}`)]),

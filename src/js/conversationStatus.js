@@ -1,7 +1,7 @@
 // What a conversation's typing bubbles say, read from the agent as the server
 // reports it: the conversation page and a split-view cell ask the same questions,
 // so they get the same answers here.
-import {progressLine, backgroundLine} from './agent-i18n.js';
+import {ct, duration, progressLine, backgroundLine} from './agent-i18n.js';
 
 const shortToolName = name => String(name || '').replace(/^mcp__/, '').split('__').pop();
 const secondsSince = iso => { const t = Date.parse(iso || ''); return Number.isFinite(t) ? Math.max(0, Math.round((Date.now() - t) / 1000)) : null; };
@@ -36,6 +36,7 @@ export function awaitingReply(d) {
 // an idle page keeps its full height and nothing shifts. locked: an operation
 // (starting, compacting) has the agent, and says so itself.
 export function progressText(d, {locked = false} = {}) {
+  if (d?.mode === 'command' && d.phase === 'busy' && !locked) return ct('執行中') + ' ' + duration(secondsSince(d.messages?.findLast(m => m.role === 'user')?.deliveredAt) || 0);
   if (!d || d.mode !== 'claude' || d.phase !== 'busy' || locked || settlingAfterReply(d)) return '';
   const p = d.progress || {};
   const lastAt = d.messages?.at(-1)?.at;

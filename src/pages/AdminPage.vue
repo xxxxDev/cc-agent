@@ -19,6 +19,9 @@
       <!-- The subagents' model and effort for every full-access Claude agent. -->
       <f7-list-item link no-chevron class="subagent-row" :title="ct('子代理模型與 Effort')" :after="subagentLabel(subagents)" @click.prevent="editSubagentDefault"><template #media><f7-icon f7="person_2"/></template></f7-list-item>
       <f7-list-item link no-chevron class="archive-retention" :title="ct('Agent 刪除')" :after="retentionLabel(archiveRetentionDays)" @click.prevent="openDropdown('retention',$event)"><template #media><f7-icon f7="trash"/></template></f7-list-item>
+      <!-- Command agents (server/commandAgent.js): off until an admin names a program and switches them on. -->
+      <f7-list-item class="command-switch" :title="ct('指令型 Agent')" :footer="ct(commandAgent.available?'平常不執行，收到訊息時才執行下面那支程式一次。程式以這台電腦擁有者的身分在沙盒外執行，碰得到擁有者碰得到的一切；只有管理員能建立和使用。':'這台伺服器（Windows）不支援指令型 Agent。')"><template #media><f7-icon f7="bolt"/></template><template v-if="commandAgent.available" #after><label class="toggle"><input type="checkbox" :aria-label="ct('指令型 Agent')" :checked="commandAgent.enabled" @change="saveCommandAgent({enabled:$event.target.checked,shown:commandAgent.program},$event)"/><span class="toggle-icon"></span></label></template></f7-list-item>
+      <f7-list-item v-if="commandAgent.available" link no-chevron class="command-program" :title="ct('指令型 Agent 的程式')" :footer="commandAgent.program||ct('尚未設定')" @click.prevent="editCommandProgram"><template #media><f7-icon f7="doc_text"/></template></f7-list-item>
     </f7-list>
 
     <f7-block-title>{{ t('sectionHandoff') }}</f7-block-title>
@@ -111,7 +114,7 @@ import { activeTab } from '../js/tab-session.js';
 import { openReports, openDiagnostics, loadAdminCounts } from '../js/adminCounts.js';
 async function pullRefresh(done) { try { await Promise.all([loadUsage({fresh: true}), loadAdminCounts(), loadAgentPreferences().catch(() => {})]); } finally { done(); } }
 import { usageGroups, watchUsage, loadUsage } from '../js/usage.js';
-import {groupsTab,adminTab,uploadMaxMb,uploadChoicesMb,subagents,autoCompact,autoCompactPresets,handoff,wrapUp,archiveRetentionDays,checklistRetentionDays,compactThreshold,terminalSwitch,openView,terminalTheme,shellTabs,directLink,loadAgentPreferences,saveAgentPreferences} from '../js/agentPreferences.js';
+import {groupsTab,adminTab,uploadMaxMb,uploadChoicesMb,subagents,autoCompact,autoCompactPresets,handoff,wrapUp,archiveRetentionDays,checklistRetentionDays,compactThreshold,terminalSwitch,openView,terminalTheme,shellTabs,directLink,commandAgent,loadAgentPreferences,saveAgentPreferences} from '../js/agentPreferences.js';
 import {directState,onDirectState} from '../js/directLink.js';
 
 const isAdmin = computed(() => currentUser.value?.role === 'admin');
@@ -147,6 +150,15 @@ async function setOwnTab(key,event){
 async function setDirectLink(event){
  const value=event.target.checked,was=directLink.value;directLink.value=value;
  try{await saveAgentPreferences({directLink:value});toast(t('settingsSaved'));}catch(e){directLink.value=was;event.target.checked=was;f7.dialog.alert(e.message||t('settingsFailed'));}
+}
+// Command agents: switched off, or on another program, what runs now is ended (agentStore.js).
+async function saveCommandAgent(patch,event){
+ try{const r=await saveAgentPreferences({commandAgent:patch});if(r?.commandLeft)f7.dialog.alert(ct('設定已儲存，但這些 Agent 沒能停止，請在清單上暫停它們：')+r.commandLeft.map(n=>String(n).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))).join('、'));else toast(t('settingsSaved'));}
+ // Another admin may have changed it meanwhile: shown as it is now.
+ catch(e){await loadAgentPreferences().catch(()=>{});if(event)event.target.checked=commandAgent.value.enabled;f7.dialog.alert(ct(e.message)||t('settingsFailed'));}
+}
+function editCommandProgram(){
+ f7.dialog.prompt(ct('程式的完整路徑，不含參數。訊息從標準輸入交給它，它印出來的就是回覆；寫法見 docs/COMMAND-AGENTS.md。'),ct('指令型 Agent 的程式'),value=>saveCommandAgent({program:String(value||'').trim()}),()=>{},commandAgent.value.program);
 }
 // Stay awake with the lid closed: the Mac's pmset disablesleep, read and set by the service.
 const macSleep=ref(null),macSleepBusy=ref(false);
@@ -354,6 +366,11 @@ function goUsers() {
 .cc-settings-list {
   user-select: none;
   -webkit-user-select: none;
+}
+/* A long path breaks where it must. */
+.command-program :deep(.item-footer) {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 /* The empty bar is a grey that shows on a light page as well as a dark one. */
 .admin-usage {

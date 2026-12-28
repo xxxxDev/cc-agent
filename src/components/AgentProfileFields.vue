@@ -3,18 +3,18 @@
  <template v-if="readonly">
   <f7-list inset strong-ios class="agent-profile-readonly">
    <f7-list-item :title="ct('Agent 名稱')" :after="modelValue.title"/>
-   <f7-list-item :title="ct('模型與 Effort')" :after="modelLabel(modelValue.model)+' · '+effortLabel(modelValue.effort)"/>
+   <f7-list-item v-if="!command" :title="ct('模型與 Effort')" :after="modelLabel(modelValue.model)+' · '+effortLabel(modelValue.effort)"/>
   </f7-list>
-  <f7-list v-if="modelValue.description||modelValue.memory" inset accordion-list class="cc-settings-list profile-fold">
+  <f7-list v-if="modelValue.description||modelValue.memory&&!command" inset accordion-list class="cc-settings-list profile-fold">
    <f7-list-item v-if="modelValue.description" accordion-item title="Description" :after="lengthLabel(modelValue.description)"><f7-accordion-content><f7-block class="profile-text">{{modelValue.description}}</f7-block></f7-accordion-content></f7-list-item>
-   <f7-list-item v-if="modelValue.memory" accordion-item title="Memory" :after="lengthLabel(modelValue.memory)"><f7-accordion-content><f7-block class="profile-text">{{modelValue.memory}}</f7-block></f7-accordion-content></f7-list-item>
+   <f7-list-item v-if="modelValue.memory&&!command" accordion-item title="Memory" :after="lengthLabel(modelValue.memory)"><f7-accordion-content><f7-block class="profile-text">{{modelValue.memory}}</f7-block></f7-accordion-content></f7-list-item>
   </f7-list>
  </template>
  <template v-else-if="!accessOnly">
  <f7-list v-if="!foldText" inset strong-ios>
   <f7-list-input :label="ct('Agent 名稱')" :value="modelValue.title" @update:value="set('title',$event)" :placeholder="ct('輸入 Agent 名稱')" maxlength="80" required/>
    <f7-list-input label="Description" type="textarea" :value="modelValue.description" @update:value="set('description',$event)" :placeholder="ct('這個 Agent 的用途（選填）')" :resizable="true" rows="2" maxlength="4000"/>
-   <f7-list-input label="Memory" type="textarea" :value="modelValue.memory" @update:value="set('memory',$event)" :placeholder="ct('針對這個 agent，你想要讓他長久記憶的內容（選填）')" :resizable="true" rows="3" maxlength="20000"/>
+   <f7-list-input v-if="!command" label="Memory" type="textarea" :value="modelValue.memory" @update:value="set('memory',$event)" :placeholder="ct('針對這個 agent，你想要讓他長久記憶的內容（選填）')" :resizable="true" rows="3" maxlength="20000"/>
  </f7-list>
  <!-- Long text folds in Agent Profile, so the controls below it stay in reach. -->
  <f7-list v-if="foldText" inset accordion-list class="cc-settings-list profile-fold">
@@ -25,11 +25,12 @@
   <f7-list-item accordion-item title="Description" :after="lengthLabel(modelValue.description)"><f7-accordion-content><f7-list>
    <f7-list-input type="textarea" :value="modelValue.description" @update:value="set('description',$event)" :placeholder="ct('這個 Agent 的用途（選填）')" :resizable="true" rows="6" maxlength="4000"/>
   </f7-list></f7-accordion-content></f7-list-item>
-  <f7-list-item accordion-item title="Memory" :after="lengthLabel(modelValue.memory)"><f7-accordion-content><f7-list>
+  <f7-list-item v-if="!command" accordion-item title="Memory" :after="lengthLabel(modelValue.memory)"><f7-accordion-content><f7-list>
    <f7-list-input type="textarea" :value="modelValue.memory" @update:value="set('memory',$event)" :placeholder="ct('針對這個 agent，你想要讓他長久記憶的內容（選填）')" :resizable="true" rows="8" maxlength="20000"/>
   </f7-list></f7-accordion-content></f7-list-item>
  </f7-list>
- <f7-list v-if="collapsed" inset accordion-list class="cc-settings-list"><f7-list-item accordion-item :title="ct('模型與 Effort')" :after="modelLabel(modelValue.model)+' · '+effortLabel(modelValue.effort)"><f7-accordion-content>
+ <template v-if="command"/>
+ <f7-list v-else-if="collapsed" inset accordion-list class="cc-settings-list"><f7-list-item accordion-item :title="ct('模型與 Effort')" :after="modelLabel(modelValue.model)+' · '+effortLabel(modelValue.effort)"><f7-accordion-content>
   <f7-list>
    <f7-list-input :label="ct('模型')" type="select" :value="modelValue.model" @update:value="pick('model',$event)"><option v-for="id in modelOptions" :key="id" :value="id">{{modelLabel(id)}}</option></f7-list-input>
    <f7-list-input label="Effort" type="select" :value="modelValue.effort" @update:value="pick('effort',$event)"><option v-for="id in effortOptions" :key="id" :value="id">{{effortLabel(id)}}</option></f7-list-input>
@@ -43,7 +44,14 @@
  </template>
  <!-- What the page showing this wants between the model and the access scope. -->
  <slot name="before-access"/>
- <template v-if="showAccess">
+ <!-- A command agent's program is not in the sandbox: folders it is told of, and nothing else. -->
+ <template v-if="command">
+  <template v-if="showAccess&&!readonly">
+   <f7-list inset strong-ios class="agent-read-only"><f7-list-input :label="ct('唯讀資料夾')" type="textarea" :value="raw.readOnly" @update:value="setLines('readOnly',$event)" :placeholder="ct('每行一個，例如 ~/Documents/reports')" :resizable="true" rows="2" autocapitalize="off" autocorrect="off" spellcheck="false"/></f7-list>
+   <f7-block-footer class="command-folders-note">{{ct('執行時把這些資料夾告訴程式，請它只讀不改。程式不在沙盒裡，CC Agent 不會擋它讀寫別的地方。')}}</f7-block-footer>
+  </template>
+ </template>
+ <template v-else-if="showAccess">
   <template v-if="editsAccess">
    <!-- The most their role lets them open, for someone who made the agent themselves. -->
    <f7-block-footer v-if="limits" class="role-limit">{{ct('最多只能開放你的角色允許的：')}}{{limitText}}</f7-block-footer>
@@ -107,7 +115,7 @@ const lengthLabel=text=>{const n=Array.from(String(text||'')).length;return n?n.
 import {models,efforts,newestClaude,modelLabel,effortLabel} from '../js/agent-models.js';
 // limits: a member's own role (its models and scope), when the agent is one they made.
 // cap: the lists are a role's limit (pages/RoleEditPage.vue), not an agent's scope.
-const props=defineProps({limits:{type:Object,default:null},cap:{type:Boolean,default:false},modelValue:{type:Object,required:true},collapsed:{type:Boolean,default:true},foldText:{type:Boolean,default:false},admin:{type:Boolean,default:false},showAccess:{type:Boolean,default:false},accessOnly:{type:Boolean,default:false},readonly:{type:Boolean,default:false},allowFull:{type:Boolean,default:false},programs:{type:Boolean,default:true}}),emit=defineEmits(['update:modelValue','engine-change']);
+const props=defineProps({limits:{type:Object,default:null},cap:{type:Boolean,default:false},modelValue:{type:Object,required:true},collapsed:{type:Boolean,default:true},foldText:{type:Boolean,default:false},admin:{type:Boolean,default:false},showAccess:{type:Boolean,default:false},accessOnly:{type:Boolean,default:false},readonly:{type:Boolean,default:false},command:{type:Boolean,default:false},allowFull:{type:Boolean,default:false},programs:{type:Boolean,default:true}}),emit=defineEmits(['update:modelValue','engine-change']);
 // Access lists are edited as one entry per line. The typed text is kept as typed
 // (a trailing newline included) and only re-read from the model when the model
 // really says something different, or Enter would be undone on every keystroke.
@@ -139,7 +147,7 @@ const modelOptions=computed(()=>models(props.admin,props.modelValue.model,props.
 const effortOptions=computed(()=>efforts(props.admin,props.modelValue.effort));
 // A saved model that is not a Claude model is offered the newest Opus instead.
 watch([modelOptions,preferencesLoaded,()=>props.modelValue.model],([list])=>{
- if(props.readonly||props.accessOnly||!props.allowFull||!preferencesLoaded.value||list.includes(props.modelValue.model))return;
+ if(props.readonly||props.accessOnly||props.command||!props.allowFull||!preferencesLoaded.value||list.includes(props.modelValue.model))return;
  emit('update:modelValue',{...props.modelValue,model:list.includes(newestClaude('opus'))?newestClaude('opus'):list[0]});
 },{immediate:true});
 function set(key,value){emit('update:modelValue',{...props.modelValue,[key]:value});}

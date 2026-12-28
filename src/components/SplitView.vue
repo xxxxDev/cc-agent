@@ -149,7 +149,7 @@ const ids=ref(Array.isArray(start.cells)?start.cells.map(v=>typeof v==='string'&
 const cells=computed(()=>Array.from({length:rows.value*cols.value},(_,i)=>ids.value[i]||null));
 const picking=ref(false),hover=ref(null),agents=ref([]);
 // Grouped as the Agents list is (agentSections.js).
-const sections=computed(()=>agentSections(agents.value,listGroups.value));
+const sections=computed(()=>agentSections(agents.value,listGroups.value,ct));
 const wide=ref(typeof matchMedia==='function'?matchMedia('(min-width: 1024px)').matches:true);
 const allowed=computed(()=>currentUser.value?.role==='admin'&&wide.value);
 

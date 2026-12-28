@@ -165,6 +165,7 @@ Most of the product's own values (storage keys, labels, settings) live in `serve
 ## Documentation
 
 - [docs/FEATURES.md](docs/FEATURES.md): every feature in detail.
+- [docs/COMMAND-AGENTS.md](docs/COMMAND-AGENTS.md): an agent that runs a program of yours for each message.
 - [docs/PEER-LINK.md](docs/PEER-LINK.md): pairing two installations so their agents can message each other.
 - [docs/push-keys.md](docs/push-keys.md): rotating the push notification keys.
 - [SECURITY.md](SECURITY.md): how CC Agent is meant to run, and how to report a vulnerability.

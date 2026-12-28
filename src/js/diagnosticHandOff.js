@@ -4,7 +4,7 @@
 // One of the admin's own agents (their Agents list), never one outside people can talk to or
 // ever could: open to an outside chat, or one that ever took an outside chat's words (the
 // list's outsideChat). Those people could get another person's report out of its conversation.
-export const handOffTargets = (conversations) => (conversations || []).filter((c) => c && !c.archived && !c.outsideChat);
+export const handOffTargets = (conversations) => (conversations || []).filter((c) => c && !c.archived && !c.outsideChat && c.mode !== 'command');
 
 // One line, whatever a name holds; JSON.stringify leaves U+2028 and U+2029 as they are.
 const oneLine = (s) => String(s).replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').trim();

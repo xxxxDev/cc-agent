@@ -8,7 +8,7 @@ import {api} from './api.js';
 import {ref,watch} from 'vue';
 
 export function statusLabel(d) {
- return ({'awaiting-workspace':ct("等待工作目錄確認"),'awaiting-confirmation':ct("等待本機 Channel 確認"),starting:ct("Claude agent 喚醒中"),ready:d?.mode==='demo'?ct("模擬助手已就緒"):d?.connected?ct("Claude 已連線"):ct("正在確認連線…"),busy:ct("正在思考與處理…"),stopped:d?.dormant?ct("已接續，等第一則訊息再啟動"):ct("已暫停"),error:ct("需要重新連線"),'handing-off':ct("正在交接…")}[d?.phase]||ct("準備中"));
+ return ({'awaiting-workspace':ct("等待工作目錄確認"),'awaiting-confirmation':ct("等待本機 Channel 確認"),starting:ct("Claude agent 喚醒中"),ready:d?.mode==='demo'?ct("模擬助手已就緒"):d?.mode==='command'?ct('待命中'):d?.connected?ct("Claude 已連線"):ct("正在確認連線…"),busy:ct("正在思考與處理…"),stopped:d?.dormant?ct("已接續，等第一則訊息再啟動"):ct("已暫停"),error:ct("需要重新連線"),'handing-off':ct("正在交接…")}[d?.phase]||ct("準備中"));
 }
 
 // Tokens are exact; the dollar figure is derived from them, so keep them together.
@@ -92,7 +92,9 @@ export async function settleOperation(id, kind, body, {current, update}) {
 // and so are the compact-and-continue threshold (null follows the setting) and the
 // wrap-up check: every row is saved with the rest, nothing on its own.
 export function profileDraftOf(d) {
- return {title:d.title,description:d.description||'',memory:d.memory||'',model:d.model,effort:d.effort,access:d.access||{allow:[],exclude:[],domains:[]},profileVersion:d.profileVersion,
+ const access=d.access||{allow:[],exclude:[],domains:[]};
+ if(d.mode==='command')return {title:d.title,description:d.description||'',access,profileVersion:d.profileVersion};
+ return {title:d.title,description:d.description||'',memory:d.memory||'',model:d.model,effort:d.effort,access,profileVersion:d.profileVersion,
   ...(d.subagentsApply?{subagents:d.subagents?{...d.subagents}:null}:{}),
   ...(d.autoCompactApply?{autoCompact:d.autoCompactOwn?(d.autoCompact??null):'follow'}:{}),
   threshold:d.thresholdOwn?d.threshold:null,wrapUp:d.wrapUp!==false};

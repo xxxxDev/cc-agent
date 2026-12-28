@@ -5,20 +5,23 @@
   <f7-navbar><f7-nav-left><f7-link icon-only icon-f7="xmark" :class="{disabled:busy}" :aria-label="ct('關閉')" @click="!busy&&requestCloseNew()"/></f7-nav-left><f7-nav-title>{{ct('新增 agent')}}</f7-nav-title><f7-nav-right><f7-link v-if="mayCreate" icon-only icon-f7="checkmark_alt" class="agent-create-go" :class="{disabled:busy||!newProfile.title.trim()}" :aria-label="ct('建立 Agent')" :title="ct('建立 Agent')" @click="!busy&&newProfile.title.trim()&&create()"/></f7-nav-right></f7-navbar>
   <!-- Measured, so that on a computer the sheet is as tall as what it holds. -->
   <div ref="newBody" class="agent-create-body">
+  <!-- A Claude agent or a command agent: offered while an admin has command agents switched on. -->
+  <div v-if="personal&&commandAgent.enabled" class="agent-kind"><f7-segmented strong tag="div"><f7-button class="kind-claude" :active="!isCommand" @click="newProfile={...newProfile,mode:undefined}">{{ct('一般 Agent')}}</f7-button><f7-button class="kind-command" :active="isCommand" @click="newProfile={...newProfile,mode:'command'}">{{ct('指令型')}}</f7-button></f7-segmented></div>
   <!-- The templates an admin made (pages/AgentTemplatesPage.vue), folded over the form; for
        someone whose role lets them make agents only from these, they are the sheet. -->
-  <f7-list v-if="newOpen&&templates.length" inset :accordion-list="mayCreate" class="cc-settings-list from-template">
+  <f7-list v-if="newOpen&&templates.length&&!isCommand" inset :accordion-list="mayCreate" class="cc-settings-list from-template">
    <f7-list-item v-if="mayCreate" accordion-item :title="ct('從範本建立')"><template #media><f7-icon f7="square_on_square"/></template><f7-accordion-content><f7-list><f7-list-item v-for="t in templates" :key="t.id" link class="template-pick" :title="t.title" :footer="t.description" :after="t.agent?ct('已建立'):''" @click.prevent="createFrom(t)"/></f7-list></f7-accordion-content></f7-list-item>
    <template v-else><f7-list-item v-for="t in templates" :key="t.id" link class="template-pick" :title="t.title" :footer="t.description" :after="t.agent?ct('已建立'):''" @click.prevent="createFrom(t)"/></template>
   </f7-list>
   <f7-block v-if="newOpen&&!mayCreate&&!templates.length">{{ct('現在沒有可以用的範本。')}}</f7-block>
-  <AgentProfileFields v-if="newOpen&&mayCreate" v-model="newProfile" :collapsed="false" :admin="personal" :limits="personal?null:user?.permissions" :show-access="true" :allow-full="personal"/>
+  <AgentProfileFields v-if="newOpen&&mayCreate" v-model="newProfile" :collapsed="false" :admin="personal" :limits="personal?null:user?.permissions" :show-access="true" :allow-full="personal" :command="isCommand"/>
+  <f7-block-footer v-if="isCommand" class="command-note">{{ct('平常不執行，收到訊息時才執行管理頁指定的程式一次，跑完就結束。只傳文字，不傳附件；答案整段出現。')}}</f7-block-footer>
   <!-- An admin only: carry on an existing local Claude session (the server refuses anyone else). -->
-  <f7-list v-if="personal" inset strong-ios class="resume-session" :title="ct('只有管理員能用。填入本機 Claude session 的 ID，這個 Agent 會接著那段對話繼續；那個 session 不要同時在別的地方執行。')"><f7-list-input :label="ct('接續既有 session')" :value="newProfile.resumeSessionId||''" @update:value="newProfile={...newProfile,resumeSessionId:String($event).trim()}" :placeholder="ct('Claude session ID（選填）')" autocapitalize="off" autocorrect="off" spellcheck="false"/></f7-list>
-  <f7-list v-if="personal" inset strong-ios class="start-later" :title="ct('接續既有 session 時，那個 session 還開著就先不要啟動；之後在 Agent Profile 按啟動。')"><f7-list-item :title="ct('建立後先不啟動')"><template #after><label class="toggle"><input type="checkbox" :aria-label="ct('建立後先不啟動')" :checked="newProfile.start===false" @change="newProfile={...newProfile,start:$event.target.checked?false:undefined}"/><span class="toggle-icon"></span></label></template></f7-list-item></f7-list>
+  <f7-list v-if="personal&&!isCommand" inset strong-ios class="resume-session" :title="ct('只有管理員能用。填入本機 Claude session 的 ID，這個 Agent 會接著那段對話繼續；那個 session 不要同時在別的地方執行。')"><f7-list-input :label="ct('接續既有 session')" :value="newProfile.resumeSessionId||''" @update:value="newProfile={...newProfile,resumeSessionId:String($event).trim()}" :placeholder="ct('Claude session ID（選填）')" autocapitalize="off" autocorrect="off" spellcheck="false"/></f7-list>
+  <f7-list v-if="personal&&!isCommand" inset strong-ios class="start-later" :title="ct('接續既有 session 時，那個 session 還開著就先不要啟動；之後在 Agent Profile 按啟動。')"><f7-list-item :title="ct('建立後先不啟動')"><template #after><label class="toggle"><input type="checkbox" :aria-label="ct('建立後先不啟動')" :checked="newProfile.start===false" @change="newProfile={...newProfile,start:$event.target.checked?false:undefined}"/><span class="toggle-icon"></span></label></template></f7-list-item></f7-list>
   <!-- A session's own JSON fills the sheet;
        folded and last, since it is optional. -->
-  <template v-if="user?.role==='admin'">
+  <template v-if="user?.role==='admin'&&!isCommand">
    <f7-list inset accordion-list class="cc-settings-list import-json"><f7-list-item ref="importRow" accordion-item :title="ct('匯入 JSON')" :after="importDone?ct('已帶入'):''"><f7-accordion-content>
     <f7-list><f7-list-input type="textarea" :value="importText" @update:value="importText=$event" :placeholder="ct('貼上 session 產出的 JSON，或選擇 .json 檔')" :resizable="true" rows="3"/></f7-list>
     <div class="import-actions"><f7-button round outline small :class="{disabled:!importText.trim()}" @click="importText.trim()&&applyImport(importText)">{{ct('帶入欄位')}}</f7-button><f7-button round outline small @click="$refs.importInput.click()">{{ct('選擇 .json 檔')}}</f7-button><input ref="importInput" class="import-file" type="file" accept=".json,application/json,text/plain" hidden @change="onImportFile"/></div>
@@ -60,7 +63,7 @@
 <GlassDropdown :open="!!menuConversation" :point="menuPoint" :items="rowMenuItems" @close="menuConversation=null" @select="menuAction"/></template>
 <script>
 import AgentProfileFields from "./AgentProfileFields.vue";
-import {scopedAgents} from "../js/agentPreferences.js";
+import {scopedAgents,commandAgent} from "../js/agentPreferences.js";
 import AgentProfilePanel from "./AgentProfilePanel.vue";
 import MessageSearchResults from "./MessageSearchResults.vue";
 import ChecklistPanel,{askNewChecklist} from "./ChecklistPanel.vue";
@@ -72,7 +75,7 @@ export default {components:{GlassDropdown,AgentProfileFields,AgentProfilePanel,M
  const rowMenuItems=ref([]);
  watch(()=>w.menuConversation.value,c=>{if(!c)return;const pinned=w.isPinned(c.id);
   rowMenuItems.value=[{value:'pin',label:ct(pinned?'取消釘選':'釘選'),f7:pinned?'pin_slash':'pin'},...(w.manages(c)?[{value:'rename',label:ct('重新命名'),f7:'pencil'},{value:'remove',label:ct('刪除'),f7:'trash',danger:true}]:[])];},{immediate:true,flush:'sync'});
- const personal=computed(()=>w.user.value?.role==="admin");
+ const personal=computed(()=>w.user.value?.role==="admin"),isCommand=computed(()=>commandAgent.value.enabled&&w.newProfile.value.mode==='command');
  // A server that cannot fence an agent (Windows: Claude Code has no sandbox there, see
  // channel/platform.cjs) would refuse a scoped one at its first start. An admin's new agent
  // starts with full access instead, and the form says why.
@@ -122,11 +125,12 @@ export default {components:{GlassDropdown,AgentProfileFields,AgentProfilePanel,M
  async function onImportFile(e){const f=e.target.files?.[0];e.target.value="";if(!f)return;if(f.size>200000){importDone.value=false;importNote.value=ct("檔案太大");return;}applyImport(await f.text());}
  function focusSearch(){document.querySelector('.message-search-popup .message-search-input input')?.focus();}
  async function pickFound(hit){w.searchOpen.value=false;await w.showMessage(hit.conversationId,hit.messageId);}
- return {...w,newChecklist:()=>askNewChecklist(w),sheetSwipe,newPopup,requestCloseNew,infoPopup,personal,importText,importNote,importDone,importRow,newBody,applyImport,onImportFile,focusSearch,pickFound,
+ return {...w,newChecklist:()=>askNewChecklist(w),sheetSwipe,newPopup,requestCloseNew,infoPopup,personal,commandAgent,isCommand,importText,importNote,importDone,importRow,newBody,applyImport,onImportFile,focusSearch,pickFound,
  rowMenuItems,
  menuAction(value){const c=w.menuConversation.value;if(!c)return;if(value==="pin")w.togglePin(c);if(value==="rename")w.renameConversation(c);if(value==="remove")w.deleteConversation(c);w.menuConversation.value=null;}}}};
 </script>
 <style scoped>
+.agent-kind{margin:12px calc(16px + var(--cc-space-5)) 2px;}
 .import-actions{display:flex;flex-wrap:wrap;gap:8px;padding:0 16px;margin:4px 0 12px;}
 .template-pick :deep(.item-footer){display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
 .agent-create-body{display:flow-root;padding-bottom:12px;}

@@ -165,6 +165,7 @@ npm start
 ## 文件
 
 - [docs/FEATURES.zh-TW.md](docs/FEATURES.zh-TW.md)：所有功能的詳細說明。
+- [docs/COMMAND-AGENTS.zh-TW.md](docs/COMMAND-AGENTS.zh-TW.md)：每則訊息執行一次你自己的程式的 agent。
 - [docs/PEER-LINK.md](docs/PEER-LINK.md)：配對兩套安裝，讓兩邊的 agent 互傳訊息（英文）。
 - [docs/push-keys.md](docs/push-keys.md)：更換推播金鑰（英文）。
 - [SECURITY.md](SECURITY.md)：CC Agent 該怎麼執行，以及怎麼回報漏洞（英文）。

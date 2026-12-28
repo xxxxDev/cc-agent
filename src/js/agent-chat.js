@@ -208,7 +208,7 @@ async function togglePin(c){
 // A tap on a row in Edit mode chooses it, as its circle does; the drag handle and the
 // row's own buttons keep their own work.
 function editRowTap(e,id){if(e?.target?.closest?.('.sortable-handler, .agent-select, .agent-delete, .agent-rename, a.link, button'))return;toggleChosen(id);}
-const attachmentDrafts=useAttachmentDrafts(selected,user,busy,ct);
+const attachmentDrafts=useAttachmentDrafts(selected,user,busy,ct,id=>conversations.value.find(c=>c.id===id)?.mode!=='command');
 const {files,fileInput,pickFiles,dropFiles,pasteFiles,removeFile,chooseFiles,previewDraft,status:sendStatus}=attachmentDrafts;
 const drafts=new Map();
 // The message the next one replies to: {id,who,text} from the bubble, shown over the box
@@ -400,7 +400,7 @@ const storedSource=()=>{try{const value=localStorage.getItem(SOURCE_KEY);return 
 const listLoaded=ref(false);
 const chosenSource=ref(storedSource());
 const sourceOfAgent=c=>c.source||'native';
-const listSources=computed(()=>['all','recent','native'].map(id=>({value:id,label:id==='all'?ct('全部'):id==='recent'?ct('最近活動'):SOURCES[id].name,icon:SOURCES[id].icon})));
+const listSources=computed(()=>['all','recent','native',...(conversations.value.some(c=>sourceOfAgent(c)==='command')?['command']:[])].map(id=>({value:id,label:id==='all'?ct('全部'):id==='recent'?ct('最近活動'):ct(SOURCES[id].name),icon:SOURCES[id].icon})));
 const listSource=computed(()=>listSources.value.some(s=>s.value===chosenSource.value)?chosenSource.value:'all');
 function chooseSource(id){if(orderBusy.value)return;chosenSource.value=id;chosenAgents.value=new Set();try{localStorage.setItem(SOURCE_KEY,id);}catch{}}
 const mixed=()=>['all','recent'].includes(listSource.value);
@@ -424,7 +424,7 @@ function sourceSections(source){
 }
 // All shows the source's title row and each saved group.
 const byActivity=(a,b)=>String(b.activeAt||'').localeCompare(String(a.activeAt||''));
-const sections=computed(()=>[...(pinnedShown.value.length?[{pins:true,items:pinnedShown.value}]:[]),...(listSource.value==='recent'?[{id:null,name:'',items:[...unpinned.value].sort(byActivity)}]:listSource.value!=='all'?sourceSections(listSource.value):['native'].flatMap(source=>{
+const sections=computed(()=>[...(pinnedShown.value.length?[{pins:true,items:pinnedShown.value}]:[]),...(listSource.value==='recent'?[{id:null,name:'',items:[...unpinned.value].sort(byActivity)}]:listSource.value!=='all'?sourceSections(listSource.value):['native','command'].flatMap(source=>{
  // A source with agents shown; while editing, with its empty groups too, to drop into.
  const own=sourceSections(source).filter(section=>section.items.length||section.id);
  return own.some(section=>section.items.length)?[{source,items:[]},...own]:[];
@@ -441,7 +441,7 @@ const COLLAPSED_KEY='cc-agent-collapsed-groups';
 const collapsedGroups=ref((()=>{try{const v=JSON.parse(localStorage.getItem(COLLAPSED_KEY)||'[]');return Array.isArray(v)?v.filter(x=>typeof x==='string'):[];}catch{return [];}})());
 function toggleGroupCollapse(id){const next=collapsedGroups.value.includes(id)?collapsedGroups.value.filter(x=>x!==id):[...collapsedGroups.value,id];collapsedGroups.value=next;try{localStorage.setItem(COLLAPSED_KEY,JSON.stringify(next));}catch{}}
 const folded=section=>!!section.id&&!editMode.value&&!search.value&&collapsedGroups.value.includes(section.id);
-const listRows=computed(()=>sections.value.flatMap(section=>section.pins?[{kind:'pins',id:'pins',name:ct('已釘選')},...section.items.map(c=>({kind:'agent',id:c.id,agent:c,group:null,pinned:true}))]:section.source?[{kind:'source',id:'source:'+section.source,name:SOURCES[section.source].name,icon:SOURCES[section.source].icon}]:[...(section.id?[{kind:'group',id:section.id,name:section.name,empty:!section.items.length,collapsed:folded(section),members:section.items}]:[]),...(section.id&&!section.items.length&&editMode.value?[{kind:'slot',id:'slot:'+section.id,group:section.id}]:[]),...(folded(section)?[]:section.items).map((c,index)=>({kind:'agent',id:c.id,agent:c,group:section.id,last:index===section.items.length-1}))]));
+const listRows=computed(()=>sections.value.flatMap(section=>section.pins?[{kind:'pins',id:'pins',name:ct('已釘選')},...section.items.map(c=>({kind:'agent',id:c.id,agent:c,group:null,pinned:true}))]:section.source?[{kind:'source',id:'source:'+section.source,name:ct(SOURCES[section.source].name),icon:SOURCES[section.source].icon}]:[...(section.id?[{kind:'group',id:section.id,name:section.name,empty:!section.items.length,collapsed:folded(section),members:section.items}]:[]),...(section.id&&!section.items.length&&editMode.value?[{kind:'slot',id:'slot:'+section.id,group:section.id}]:[]),...(folded(section)?[]:section.items).map((c,index)=>({kind:'agent',id:c.id,agent:c,group:section.id,last:index===section.items.length-1}))]));
 // Group names are the owner's own text, and Framework7 action sheets take HTML.
 const escapeHtml=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // Edit mode holds the list still between polls, so a change here reloads it itself.
@@ -450,7 +450,7 @@ const saveGroups=async groups=>{const saved=await attempt(()=>agentPreferences.s
 // Framework7 writes a prompt's starting text into HTML as it is, so it is escaped.
 const askGroupName=(title,value,then)=>f7.dialog.prompt(ct('群組名稱'),title,name=>{name=String(name||'').trim();if(name)then(name);},()=>{},escapeHtml(value));
 // A new group goes first, where it is seen without scrolling.
-function addGroup(){const source='native';askGroupName(ct('新增群組'),'',name=>saveGroups([{name,source},...listGroups.value]));}
+function addGroup(){const source=listSource.value==='command'?'command':'native';askGroupName(ct('新增群組'),'',name=>saveGroups([{name,source},...listGroups.value]));}
 // In Edit mode a group is a block like an agent's row: its name is edited where it
 // stands, a red button deletes it, and its handle drags it.
 const editingGroup=ref(null);
@@ -569,7 +569,7 @@ watch(terminalOpen,(open,was)=>{
 },{flush:'pre'});
 // Sending is open while Claude answers too: the message waits in line, as in its
 // own terminal. Not while it compacts, which the server refuses.
-const canSend=computed(()=>(draft.value.trim()||files.value.length)&&(detail.value?.phase==='ready'||(detail.value?.phase==='busy'&&!detail.value?.compacting)||detail.value?.dormant)&&!busy.value&&!agentLocked.value);
+const canSend=computed(()=>(draft.value.trim()||files.value.length)&&(detail.value?.phase==='ready'||(detail.value?.phase==='busy'&&!detail.value?.compacting&&detail.value.mode!=='command')||detail.value?.dormant)&&!busy.value&&!agentLocked.value);
 async function attempt(fn){error.value='';try{return await fn();}catch(e){error.value=ct(e.message);if(e.status===401){detail.value=null;selected.value=null;exitConversationRoute();}return null;}}
 function conversationMenu(c,event){const rect=event.currentTarget.getBoundingClientRect();menuPoint.value={clientX:event.clientX||rect.left+rect.width/2,clientY:event.clientY||rect.top+rect.height/2};menuConversation.value=c;}
 function renameConversation(c){f7.dialog.prompt(ct("輸入 Agent 名稱"),ct("重新命名"),async title=>{await attempt(()=>api('/conversations/'+c.id+'/rename',{method:'POST',body:JSON.stringify({title})}));const r=await attempt(()=>api('/conversations'));if(r)conversations.value=r.conversations;},()=>{},escapeHtml(c.title));}
@@ -1014,10 +1014,12 @@ async function bottom(){const seq=jumpSeq;await nextTick();if(seq!==jumpSeq)retu
 // poll, which pulled a reader who had scrolled up a little back down.
 watch([typingBubble,progressInBubble,noteInBubble,backgroundProgress,()=>detail.value?.terminalPrompt?.key],()=>{if(atBottom.value&&(!terminalOpen.value||terminalSide.value))bottom();},{flush:'post'});
 function openNewChat(){newProfile.value=blankProfile(true);error.value='';wakeError.value='';newOpen.value=true;loadPreferences().catch(()=>{});}
+// A command agent has a name, a description and read-only folders alone.
+const newAgentBody=p=>p.mode!=='command'?p:{mode:p.mode,title:p.title,description:p.description,access:{allow:[],exclude:[],domains:[],...(p.access?.readOnly?.length?{readOnly:p.access.readOnly}:{})}};
 async function create(){
  if(waking.value||busy.value)return;
  waking.value=true;busy.value=true;wakeError.value='';const run=++wakeRun;
- try{const c=await api('/conversations',{method:'POST',body:JSON.stringify(newProfile.value),signal:AbortSignal.timeout(120000)});if(run!==wakeRun)return;newOpen.value=false;await select(c.id);}
+ try{const c=await api('/conversations',{method:'POST',body:JSON.stringify(newAgentBody(newProfile.value)),signal:AbortSignal.timeout(120000)});if(run!==wakeRun)return;newOpen.value=false;await select(c.id);}
  catch(e){if(run===wakeRun){wakeError.value=ct(e.message);f7.dialog.alert(ct(e.message),ct('新增 agent'));}}
  finally{if(run===wakeRun){busy.value=false;waking.value=false;}}
 }
@@ -1040,7 +1042,7 @@ function closeNew(){wakeRun++;waking.value=false;newOpen.value=false;}
 const slash=useSlashMenu({draft,conversationId:selected});
 // "@" names another agent, for this one to reach across sessions.
 // Group chats too, first: the agent may then speak in the one named.
-const mention=useMentionMenu({draft,scope:selected,agents:computed(()=>user.value?.role!=='admin'?[]:[...chatGroups.value.map(g=>({id:g.id,title:g.name,group:true,section:ct('群聊')})),...inSections(conversations.value.filter(c=>c.id!==selected.value),listGroups.value).map(c=>({id:c.id,title:c.title,avatar:c.avatar,source:c.source,provider:c.provider,section:c.section})),...(detail.value?.peerLink?.targets||[]).map(t=>({id:'peer:'+t.pairId+':'+t.agentId,title:t.to,avatar:t.icon||undefined,section:ct('另一台電腦')}))])});
+const mention=useMentionMenu({draft,scope:selected,agents:computed(()=>user.value?.role!=='admin'?[]:[...chatGroups.value.map(g=>({id:g.id,title:g.name,group:true,section:ct('群聊')})),...inSections(conversations.value.filter(c=>c.id!==selected.value&&c.mode!=='command'),listGroups.value).map(c=>({id:c.id,title:c.title,avatar:c.avatar,source:c.source,provider:c.provider,section:c.section})),...(detail.value?.peerLink?.targets||[]).map(t=>({id:'peer:'+t.pairId+':'+t.agentId,title:t.to,avatar:t.icon||undefined,section:ct('另一台電腦')}))])});
 const mentionCaret=()=>caretToEnd(scroll.value?.closest('.page'));
 function pickMention(item){mention.complete(item,mentionCaret);}
 async function runSlashCommand(id,text){
@@ -1084,7 +1086,7 @@ async function action(name,body={}){
 // conversation, and lets the next message go straight in.
 const interrupting=ref(false);
 // Not while its transcript is still being read after a restart (catching): busy then only means not known yet.
-const canInterrupt=computed(()=>detail.value?.mode==='claude'&&detail.value?.phase==='busy'&&!detail.value?.catching&&!detail.value?.compacting&&!settlingAfterReply.value);
+const canInterrupt=computed(()=>['claude','command'].includes(detail.value?.mode)&&detail.value?.phase==='busy'&&!detail.value?.catching&&!detail.value?.compacting&&!settlingAfterReply.value);
 async function interruptTurn(){
  if(interrupting.value||!canInterrupt.value)return;
  interrupting.value=true;
