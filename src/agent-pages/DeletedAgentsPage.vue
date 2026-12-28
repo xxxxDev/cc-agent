@@ -68,7 +68,9 @@ function purge(a){
  const what=ct('會立刻刪掉它在平台上的聊天紀錄、工作資料夾、附件和圖像')+(!a.sessionSurvives?ct('，連同它的 Claude session。'):a.generation>1?ct('；原本的 session 不會被刪，但換代後的 session 會一起刪掉。'):ct('；原本的 session 不會被刪。'))+'\n'+ct('刪了就無法復原。');
  f7.dialog.confirm(what,ct('永久刪除')+'「'+a.title+'」',async()=>{
   busy.value=a.id;
-  try{absorb(await api('/archived-agents/'+a.id+'/purge',{method:'POST',body:'{}'}));f7.toast.create({text:ct('已永久刪除')+'「'+a.title+'」',closeTimeout:2200}).open();}
+  try{const r=await api('/archived-agents/'+a.id+'/purge',{method:'POST',body:'{}'});absorb(r);
+   if(r.left)f7.dialog.alert(ct('資料已刪除，但它先前的 Claude Code 程序還沒有結束。CC Agent 會繼續嘗試結束它，詳情請看「範圍報告單」的通知。'));
+   else f7.toast.create({text:ct('已永久刪除')+'「'+a.title+'」',closeTimeout:2200}).open();}
   catch(e){f7.dialog.alert(e.message);await load();}
   finally{busy.value='';}
  });

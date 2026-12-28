@@ -227,7 +227,7 @@ app.use('/api/archived-agents',verifyToken,adminOnly);
 const deletedAgents=async()=>({retentionDays:agents.archiveRetentionDays(),agents:await named(agents.archivedList())});
 app.get('/api/archived-agents',async(req,res,next)=>{try{res.json(await deletedAgents());}catch(e){next(e);}});
 app.post('/api/archived-agents/:id/restore',(req,res,next)=>{try{const c=agents.restoreArchived(req.params.id);const {id,title,phase,access}=agents.publicView(c);res.json({id,title,phase,access});}catch(e){next(e);}});
-app.post('/api/archived-agents/:id/purge',async(req,res,next)=>{try{agents.purgeArchived(req.params.id);res.json(await deletedAgents());}catch(e){next(e);}});
+app.post('/api/archived-agents/:id/purge',async(req,res,next)=>{try{const {left}=agents.purgeArchived(req.params.id);res.json({...await deletedAgents(),left});}catch(e){next(e);}});
 app.post('/api/archived-agents/:id/keep',async(req,res,next)=>{try{agents.keepArchived(req.params.id,req.body?.keep);res.json(await deletedAgents());}catch(e){next(e);}});
 // Agents are an admin's to create and delete: an account's agents listed,
 // archived and scoped from Manage Users.
@@ -539,9 +539,10 @@ app.post('/api/conversations/:id/:action',(req,res,next)=>{try{
  // The counts travel with the answer: the page holds only a window of bubbles, so
  // it cannot tell what changed by counting them.
  case 'import-history':{const imported=agents.importHistory(c);res.set('X-Imported',String(imported.added));extra={imported};break;}
- case 'start':agents.reconnect(c);break;
+ // By the owner's own hand, so what CC Agent had given up trying is tried once more (byHand).
+ case 'start':agents.reconnect(c);agents.byHand(c);break;
  // 重啟 and 重新連線 in one step, so what waited is kept for the new session.
- case 'restart':agents.restartByOwner(c);break;
+ case 'restart':agents.restartByOwner(c);agents.byHand(c);break;
  // Paused by hand: schedules wait for it rather than starting it again.
  case 'stop':agents.stop(c);c.pausedByOwner=true;agents.save(c);break;
  case 'rotate':agents.rotate(c,req.body?.recent);break;

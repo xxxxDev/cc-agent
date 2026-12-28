@@ -2,9 +2,13 @@
 // permission decision, for a scoped agent's WebFetch and MCP tool calls (channel/runner.mjs), in
 // place of leaving them to auto mode. It allows a call by
 // exiting 0 and refuses one by exiting 2 with the reason on stderr, which Claude Code shows the
-// agent; anything that goes wrong refuses (exit 2). A refusal is also written to the agent's
-// spool, through channel/scope-hook.sh, so CC Agent files it as a scope report.
-//   node scope-gate.mjs <spool> <scope-hook.sh> <rules.json>
+// agent; anything that goes wrong refuses (exit 2), an answer it cannot give in time too: a
+// call not read and decided within LIMIT is refused. A refusal by the scope is also written to the
+// agent's spool, through channel/scope-hook.sh, so CC Agent files it as a scope report. A call that
+// could not be checked is no such refusal: the agent is told it may try once more, and the spool's
+// unchecked.count gets a byte, which the server shows admins as one notice with their number.
+//   node scope-gate.mjs <spool> <scope-hook.sh> <rules.json> <marks>
+// The call comes in two parts: what channel/scope-gate.sh had read of it on fd 3, the rest on stdin.
 // rules.json: {domains: [...], mcp: [...]} as the runner wrote it for this launch.
 // WebFetch: the URL's host must be one of the listed websites: "example.com" is that host only,
 // "*.example.com" any name under it (not example.com itself). Never, listed or not: an IP
@@ -15,6 +19,9 @@
 // (IPv4-mapped, NAT64, 6to4), or one of this machine's own addresses in any of those forms. A
 // name that does not resolve is refused. What the gate checks is the address now; Claude Code
 // resolves the name again when it fetches.
+// Both only while they are open for this launch: gate-open.<launch>, beside the marks, is asked for last,
+// so a call that comes after CC Agent took them back, or is still being decided then, does not run,
+// whatever Claude Code itself still holds (server/scopeHooks.js gateClose).
 // MCP: only CC Agent's own executive server and the servers ticked for the agent. A tool's server
 // is what lies between "mcp__" and the next "__", as Claude Code names them; a ticked name that
 // itself holds "__", or a tool whose name holds another "__" after it, never matches.
@@ -23,6 +30,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import net from 'node:net';
+import path from 'node:path';
 import dns from 'node:dns/promises';
 import {spawnSync} from 'node:child_process';
 
@@ -83,7 +91,8 @@ const LOCAL_SUFFIX = /\.(local|lan|home|internal|intranet|corp|localdomain|priva
 // Claude Code names them; a rest that still holds "__" is refused (no server's tool is named so).
 const serverOf = (tool) => { const rest = tool.slice(5), i = rest.indexOf('__'); return i > 0 && !rest.slice(i + 2).includes('__') && rest.length > i + 2 ? rest.slice(0, i) : null; };
 
-// The decision for one call: {allow: true} or {why, extra}. env: {resolve(host, ms), own (a set
+// The decision for one call: {allow: true}, {why, extra}, or {why, unchecked: true} for a listed
+// website whose name could not be looked up now. env: {resolve(host, ms), own (a set
 // from ownAddresses), names (a set from ownNames)}.
 export async function decide(payload, rules, env) {
   const tool = String(payload?.tool_name || '');
@@ -111,33 +120,94 @@ export async function decide(payload, rules, env) {
     return {why: `${host} is not one of this agent's websites`, extra: suggest ? {kind: 'web', host} : {kind: 'web', local: true}};
   }
   let addresses;
-  try { addresses = await env.resolve(host, 3000); } catch (e) { return {why: `${host} could not be resolved (${String(e?.message).slice(0, 80)})`, extra: {kind: 'web'}}; }
+  try { addresses = await env.resolve(host, 3000); } catch (e) { return {why: `${host} could not be resolved (${String(e?.message).slice(0, 80)})`, unchecked: true}; }
   if (!addresses.length || addresses.some((a) => addressBlocked(a, env.own))) return local('leads to a local, private or own address');
   return {allow: true};
 }
 
+// Together under the 9 s channel/scope-gate.sh gives this program: to read and decide, and to
+// file a refusal.
+const LIMIT = 6000, FILING = 2000;
+// The call's text: until the input ends, or, as the end may never be seen (macOS can miss waking a
+// read for it), until 100 ms after one whole JSON object is there. What came after the object by
+// then is part of the text, so it is refused as unreadable.
+const readCall = (first, input) => new Promise((done, fail) => {
+  const chunks = [];
+  let depth = 0, string = false, escaped = false, whole = false;
+  const finish = () => done(Buffer.concat(chunks).toString('utf8'));
+  const take = (chunk) => {
+    chunks.push(chunk);
+    for (let i = 0; i < chunk.length && !whole; i += 1) {
+      const b = chunk[i];
+      if (escaped) escaped = false;
+      else if (string) { if (b === 0x5c) escaped = true; else if (b === 0x22) string = false; }
+      else if (b === 0x22) string = true;
+      else if (b === 0x7b) depth += 1;
+      else if (b === 0x7d) { depth -= 1; if (depth === 0) { whole = true; setTimeout(finish, 100); } }
+    }
+  };
+  take(first);
+  input.on('data', take).once('end', finish).once('error', fail);
+});
+
+// Whether web fetch and the other MCP servers are open for this launch now: the marks folder names it. A
+// session started before marks were counted has none to name it and is held to its rules alone.
+export function openNow(marks) {
+  if (!marks) return true;
+  const file = (kind) => path.join(path.dirname(marks), path.basename(marks).replace(/^gate-marks\./, `gate-${kind}.`));
+  return file('open') !== marks && fs.existsSync(file('open')) && !fs.existsSync(file('closed'));
+}
+
 async function main() {
-  const [spool, hookScript, rulesFile] = process.argv.slice(2);
+  // Allowed only by the one exit(0) below: a program that runs out of things to do refuses.
+  process.exitCode = 2;
+  const [spool, hookScript, rulesFile, marks] = process.argv.slice(2);
   let payload = null;
   const refuse = (why, extra = {}) => {
     // Filed as CC Agent's own refusal (scopeHooks classify: hook_event_name PreToolUse with
     // cc_agent_gate), through the hook script so the spool is written as every event is.
     try {
-      if (payload && spool && hookScript) spawnSync('/bin/sh', [hookScript, spool, 'pd'], {input: JSON.stringify({...payload, cc_agent_gate: {why, ...extra}}), timeout: 5000, stdio: ['pipe', 'ignore', 'ignore']});
+      if (payload && spool && hookScript) spawnSync('/bin/sh', [hookScript, spool, 'pd'], {input: JSON.stringify({...payload, cc_agent_gate: {why, ...extra}}), timeout: FILING, stdio: ['pipe', 'ignore', 'ignore']});
     } catch {}
     process.stderr.write(`CC Agent scope: ${why}\n`);
     process.exit(2);
   };
+  // Worded as in channel/scope-gate.sh. Ended by SIGALRM, which the shell there takes as answered:
+  // exit() alone would wait for a name lookup that is still held in one of node's threads. It
+  // follows all the same: the signal may land a moment later, and nothing may run after an answer.
+  const unchecked = (why) => {
+    try { fs.appendFileSync(path.join(spool, 'unchecked.count'), 'x', {mode: 0o600}); } catch {}
+    try { fs.writeSync(2, `CC Agent check: ${why}, so this call was not run. This is not a refusal by your scope. Try the same call once more; if it happens again, leave it, go on with what does not need it, and tell the user that CC Agent's check did not answer.\n`); } catch {}
+    process.kill(process.pid, 'SIGALRM');
+    process.exit(2);
+  };
+  // Not the scope's refusal, so nothing is filed, and not to be tried again either.
+  const closed = () => {
+    try { fs.writeSync(2, "CC Agent check: web fetch and the MCP servers besides CC Agent's own are switched off for this session, so this call was not run. This is not a refusal by your scope. Do not try it again in this session; go on with what does not need it, and tell the user that they are switched off. Your executive tools go on working.\n"); } catch {}
+    process.exit(2);
+  };
+  setTimeout(() => unchecked(payload ? 'the call could not be checked in time' : 'the call did not arrive whole in time'), LIMIT);
   try {
-    const chunks = [];
-    for await (const c of process.stdin) chunks.push(c);
-    try { payload = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { payload = null; refuse('the call could not be read'); }
+    try { payload = JSON.parse(await readCall(fs.readFileSync(3), process.stdin)); } catch { unchecked('the call could not be read'); }
+    // Only WebFetch and MCP calls come here: one that names no tool cannot be judged.
+    if (typeof payload?.tool_name !== 'string' || !payload.tool_name) unchecked('the call names no tool');
     let rules;
-    try { rules = JSON.parse(fs.readFileSync(rulesFile, 'utf8')); } catch { refuse('the scope could not be read'); }
+    try { rules = JSON.parse(fs.readFileSync(rulesFile, 'utf8')); } catch { unchecked('the scope could not be read'); }
+    // Asked first too, so that nothing is looked up for a fetch that cannot run.
+    if (payload.tool_name === 'WebFetch' && !openNow(marks)) closed();
     const d = await decide(payload, rules, {resolve: systemResolve, own: ownAddresses(), names: ownNames()});
-    if (d.allow === true) process.exit(0);
+    if (d.allow === true && serverOf(payload.tool_name) !== 'executive' && !openNow(marks)) closed();
+    if (d.allow === true) {
+      // An executive call the shell could not tell by itself gets its mark here (channel/scope-gate.sh).
+      if (marks && serverOf(payload.tool_name) === 'executive') try {
+        if (!fs.lstatSync(marks).isDirectory()) throw new Error('not a folder');
+        fs.writeFileSync(path.join(marks, `${encodeURIComponent(payload.tool_name.slice('mcp__executive__'.length))}.${process.pid}`), '', {mode: 0o600});
+      } catch { unchecked("CC Agent's own mark of the call could not be written"); }
+      process.exit(0);
+    }
+    if (d.unchecked) unchecked(d.why);
     refuse(d.why, d.extra);
-  } catch { refuse('the call could not be checked'); }
+  } catch { unchecked('the call could not be checked'); }
 }
 // Run as a program when it is the file node was given (the hook names it by its path); a file
 // that imports it (the server's grant check, the tests) gets the functions alone.

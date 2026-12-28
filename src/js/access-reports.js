@@ -34,7 +34,9 @@ export function reportMeta(r) {
 // label only, the report stays for an admin.
 export const notNeeded = (r) => r?.explanation?.stillNeeded === false;
 
-export const reportKind = (r) => (r.kind === 'permission' ? ct('要求權限') : r.kind === 'classifier' ? ct('自動判斷擋下') : r.kind === 'digest' ? ct('舊的彙整') : r.kind === 'cap' ? ct('報告單已滿') : r.kind === 'scan' ? ct('讀不到拒絕紀錄') : r.kind === 'hooks' ? ct('範圍報告可能不完整') : r.exact === false ? `${ct('被範圍擋下')} · ${ct('依文字判斷')}` : ct('被範圍擋下'));
+// Notices about the check of web fetches and MCP calls itself, not about missing reports.
+const GATE_WHY = new Set(['gate', 'gate-unread', 'gate-policy', 'gate-policy-unread', 'gate-unproven', 'gate-ending', 'gate-left', 'gate-unknown', 'gate-lost', 'gate-unheard', 'gate-restart', 'unchecked']);
+export const reportKind = (r) => (r.kind === 'permission' ? ct('要求權限') : r.kind === 'classifier' ? ct('自動判斷擋下') : r.kind === 'digest' ? ct('舊的彙整') : r.kind === 'cap' ? ct('報告單已滿') : r.kind === 'scan' ? ct('讀不到拒絕紀錄') : r.kind === 'hooks' ? ct(GATE_WHY.has(r.detail) ? '範圍檢查有狀況' : '範圍報告可能不完整') : r.exact === false ? `${ct('被範圍擋下')} · ${ct('依文字判斷')}` : ct('被範圍擋下'));
 // The tools an old digest counted ([{tool, n}], or its own line).
 const toolsLine = (r) => Array.isArray(r.tools) ? listJoin(r.tools.map((t) => `${plain(t.tool) || ct('未知工具')} ×${t.n}`)) : plain(r.detail);
 // What a scan notice could not read: the session's own file, a subagent's by its id, or a
@@ -47,6 +49,18 @@ const HOOKS_WHY = {
   version: '這個 Claude Code 版本太舊，收不到被擋下的紀錄',
   'version-partial': '這個 Claude Code 版本可能不會回報所有被擋下的紀錄',
   'unknown-version': '看不出 Claude Code 的版本，可能收不到被擋下的紀錄',
+  gate: 'Claude Code 太舊，這個 Agent 的網頁讀取和 MCP 已先關閉，更新後重新連線會恢復',
+  'gate-unread': '讀不到 Claude Code 的版本，這個 Agent 的網頁讀取和 MCP 已先關閉，重新連線會再讀一次',
+  'gate-policy': '受管設定關閉或限制了 hook，範圍檢查無法執行，這個 Agent 的網頁讀取和 MCP 已先關閉，改掉設定後重新連線會再確認',
+  'gate-policy-unread': '無法確認受管設定有沒有關閉 hook，這個 Agent 的網頁讀取和 MCP 已先關閉，設定讀得到後重新連線會再確認',
+  'gate-unproven': '這個 Claude Code 沒有執行範圍檢查，這個 Agent 的網頁讀取和 MCP 維持關閉，換成允許執行 hook 的 Claude Code 後重新連線會再確認',
+  'gate-ending': '不能確定這個 Agent 的連線仍有執行範圍檢查，已收回它的網頁讀取和 MCP，正在結束它但還沒有成功；檢查若真的沒有執行，結束前這兩項仍可能不受範圍限制；若一直沒有結束，請到那台電腦上結束它的 Claude 程序',
+  'gate-unknown': '不能確定這個 Agent 的連線是由電腦上的哪一個程序在執行，需要時沒有把握停住或結束它，所以網頁讀取和 MCP 維持關閉；常見原因是 PATH 上的 claude 是另外包裝的啟動程式，改用直接安裝的 Claude Code 後重新連線就會再確認',
+  'gate-left': '這個 Agent 先前的一個 Claude Code 程序在交接、暫停、重新連線或刪除後還沒有結束。它如果開著網頁讀取和 MCP，這兩項已收回；但範圍檢查若沒有在那裡執行，又無法確定是哪一個程序，結束前它仍可能使用；CC Agent 約每 30 秒再試一次，結束後這張通知會自動結案；若一直沒有結束，請到那台電腦上結束那個程序',
+  'gate-lost': '這個 Agent 有呼叫沒有經過範圍檢查，已在關閉網頁讀取和 MCP 的狀態下重新啟動，請查看受管設定或 Claude Code 是否有變動',
+  'gate-unheard': '這個 Agent 打開網頁讀取和 MCP 啟動後，一直沒聽到 Claude Code 回報連線開始，已在關閉這兩項的狀態下重新啟動，重新連線後要先看到範圍檢查執行過，才會再試著打開（可能要再重新連線一次）；一再發生時請查看受管設定',
+  'gate-restart': '這個 Agent 在範圍檢查更新前就啟動了，檢查沒有執行或沒有回應時呼叫可能照常執行；重新連線後，看到檢查有執行才會打開網頁讀取和 MCP',
+  unchecked: '有些網頁讀取或 MCP 呼叫沒能完成檢查，所以沒有執行（不是超出範圍）',
   plugins: '讀不到這個 Claude Code 內建的 plugin，只關掉了已知的那些',
   silent: '啟動後一直沒收到 Claude Code 的 hook 事件',
   restart: '這個 Agent 在改用 hook 之前就啟動了，重新連線後才會收集',
@@ -64,7 +78,7 @@ const HOOKS_WHY = {
 export function digestLine(r) {
   if (r.kind === 'cap') return labelled(ct('已達未處理上限，之後被擋下沒記錄'), `${r.count || 0} ${ct('次')}`);
   if (r.kind === 'hooks') {
-    const version = r.detail === 'version' && r.version ? ` · Claude Code ${plain(r.version)} · ${ct('需要')} ${plain(r.minVersion || '')}+` : '';
+    const version = ['version', 'gate'].includes(r.detail) && r.version ? ` · Claude Code ${plain(r.version)} · ${ct('需要')} ${plain(r.minVersion || '')}+` : r.detail === 'gate-left' && r.pid ? ` · PID ${Number(r.pid)}` : '';
     return labelled(ct(HOOKS_WHY[r.detail] || '範圍報告可能不完整'), `${r.count || 0} ${ct('次')}${version}`);
   }
   if (r.kind === 'scan') {

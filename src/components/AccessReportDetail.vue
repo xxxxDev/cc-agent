@@ -78,7 +78,7 @@
           <div><dt>{{ ct('允許的資料夾') }}</dt><dd class="mono">{{ listOrNone(r.access?.allow) || ct('只有工作區') }}</dd></div>
           <div><dt>{{ ct('排除的資料夾') }}</dt><dd class="mono">{{ listOrNone(r.access?.exclude) || ct('無') }}</dd></div>
           <div><dt>{{ ct('允許的網站') }}</dt><dd class="mono">{{ listOrNone(r.access?.domains) || ct('無') }}</dd></div>
-          <div class="web-note">{{ ct('讀取網頁只能連到這些網站，其他網站由 CC Agent 擋下。限制：Bash 照沙盒的網站清單，不擋解析到私有位址的名稱；網頁搜尋不受限；同一網站開頭加減 www. 的轉址不再檢查；網站可在檢查後改變解析位址；檢查逾時（15 秒）時照常執行。') }}</div>
+          <div class="web-note">{{ ct('讀取網頁只能連到這些網站，其他網站由 CC Agent 擋下。限制：Bash 照沙盒的網站清單，不擋解析到私有位址的名稱；網頁搜尋不受限；同一網站開頭加減 www. 的轉址不再檢查；網站可在檢查後改變解析位址；檢查無法啟動或逾時時，由 Claude Code 依它的文件擋下；網頁讀取要等 CC Agent 看到檢查有執行才會打開。') }}</div>
         </dl>
       </section>
 

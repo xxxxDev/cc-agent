@@ -3,7 +3,8 @@
 // tool, never reaches a PreToolUse hook, so CC Agent's
 // scope gate cannot hold it. A scoped agent gets none of them: the runner switches each installed
 // or enabled one off by its id (enabledPlugins false), empties the plugin folders named in the
-// environment (CLAUDE_CODE_PLUGIN_DIRS), and denies by name every plugin's tools, the tools of the
+// environment (CLAUDE_CODE_PLUGIN_DIRS), switches one kept in a folder off by the id Claude Code
+// gives it there (<name>@skills-dir, <name>@inline: code.claude.com/docs/en/plugins/loading), and denies by name every plugin's tools, the tools of the
 // MCP servers a plugin brings, and every MCP server set up on this computer that was not ticked.
 // Read here: installed plugins (plugins/installed_plugins.json, and each one's folder), the
 // plugins the user's settings enable, a plugin folder under skills/ or a mods folder (dev-mods/),
@@ -24,10 +25,11 @@ export const toolLabel = (n) => String(n).replace(/[^A-Za-z0-9_-]/g, '_');
 export function ownerPlugins({home, mcpServers = {}, ticked = [], envDirs, projectDirs = []} = {}) {
   const claudeDir = path.join(home || '', '.claude');
   const ids = new Set(), names = new Set(), servers = new Set();
-  const fromFolder = (dir) => {
+  const fromFolder = (dir, from) => {
     const j = readJson(path.join(dir, '.claude-plugin', 'plugin.json'));
     if (!j || typeof j.name !== 'string' || !j.name) return;
     names.add(j.name);
+    if (from) ids.add(`${j.name}@${from}`);
     const inner = {...(j.mcpServers && typeof j.mcpServers === 'object' ? j.mcpServers : {}), ...(readJson(path.join(dir, '.mcp.json'))?.mcpServers || {})};
     for (const s of Object.keys(inner)) servers.add(`plugin_${toolLabel(j.name)}_${toolLabel(s)}`);
   };
@@ -39,12 +41,13 @@ export function ownerPlugins({home, mcpServers = {}, ticked = [], envDirs, proje
   }
   const userSettings = readJson(path.join(claudeDir, 'settings.json')) || {};
   for (const id of Object.keys(userSettings.enabledPlugins && typeof userSettings.enabledPlugins === 'object' ? userSettings.enabledPlugins : {})) if (id.includes('@')) { ids.add(id); names.add(id.split('@')[0]); }
-  for (const d of list(path.join(claudeDir, 'skills'))) fromFolder(d);
+  for (const d of list(path.join(claudeDir, 'skills'))) fromFolder(d, 'skills-dir');
   for (const s of list(path.join(claudeDir, 'dev-mods'))) for (const d of list(s)) fromFolder(d);
-  for (const d of [envDirs, userSettings.env?.CLAUDE_CODE_PLUGIN_DIRS].filter((x) => typeof x === 'string').flatMap((x) => x.split(path.delimiter)).filter(Boolean)) fromFolder(d.replace(/^~(?=\/|$)/, home || ''));
+  for (const d of [envDirs, userSettings.env?.CLAUDE_CODE_PLUGIN_DIRS].filter((x) => typeof x === 'string').flatMap((x) => x.split(path.delimiter)).filter(Boolean)) fromFolder(d.replace(/^~(?=\/|$)/, home || ''), 'inline');
   for (const s of Object.keys(mcpServers && typeof mcpServers === 'object' ? mcpServers : {})) servers.add(toolLabel(s));
   for (const d of projectDirs) for (const s of Object.keys(readJson(path.join(d, '.mcp.json'))?.mcpServers || {})) servers.add(toolLabel(s));
   const keep = new Set(['executive', 'cc-agent', ...ticked.map(String)]);
   const labels = [...new Set([...[...names].map(toolLabel), ...servers])].filter((n) => n && !keep.has(n));
+  ids.delete('cc-agent@inline'); // CC Agent's own (channel/agent-config/plugin).
   return {ids: [...ids].sort(), labels: labels.sort()};
 }

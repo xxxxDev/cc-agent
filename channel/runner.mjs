@@ -1,7 +1,7 @@
 import tmuxSocketFor from './tmuxSocket.cjs';
 import {consentWatcher} from './startupConsent.mjs';import platform from './platform.cjs';import agentEnv from './agentEnv.cjs';import runtimeTools from './runtimeTools.cjs';import {ownerPlugins} from './ownerPlugins.mjs';import {builtinPlugins,builtinSettings} from './builtinPlugins.mjs';import unsandboxedCommands from './unsandboxedCommands.cjs';
 import fs from 'node:fs';import path from 'node:path';import {spawn,execFileSync} from 'node:child_process';import readline from 'node:readline';import {bridge} from './client.mjs';import {versionedToolNames} from './versionedTools.mjs';
-import scopeHooks from '../server/scopeHooks.js';
+import scopeHooks from '../server/scopeHooks.js';import {managedPolicy} from '../server/managedPolicy.js';import processes from './processes.cjs';
 const configPath=process.argv[2],config=JSON.parse(fs.readFileSync(configPath,'utf8'));
 // Runtime configs are server-authored control files. Fail closed on retired launch
 // overrides even if one is supplied directly, before creating files or a process.
@@ -23,9 +23,13 @@ if(platform.isWin&&config.tmux!==undefined&&!/^execagent-[a-f0-9]{8}-g\d+$/.test
 // The temporary file is made new in the control folder, which the agent cannot write, and
 // renamed into place (same disk), so no link the agent leaves can catch it.
 const writeFresh=(file,data)=>{const tmp=path.join(controlDir,'.fresh-'+path.basename(file)+'.'+process.pid+'.tmp');try{fs.unlinkSync(tmp);}catch{}const fd=fs.openSync(tmp,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,0o600);try{fs.writeSync(fd,data);}finally{fs.closeSync(fd);}fs.renameSync(tmp,file);};
-const mcpFile=path.join(controlDir,'mcp.json');
+// What a scoped launch is given is its own, by its id in the name. Claude Code can read its settings again
+// while it runs, and an earlier session of this same folder may still be there: it goes on with its own
+// gate, whose access was taken back, and never comes to ask this launch's.
+const ofLaunch=(name,end='')=>path.join(controlDir,name+(config.launchId&&config.access?.full!==true?'.'+config.launchId:'')+end);
+const mcpFile=ofLaunch('mcp','.json');
 writeFresh(mcpFile,JSON.stringify({mcpServers:{executive:{alwaysLoad:true,command:process.execPath,args:[path.join(config.root,'channel/server.mjs'),configPath]}}}));
-const hookCommand=quote(process.execPath)+' '+quote(path.join(config.root,'channel/hook.mjs'))+' '+quote(configPath);
+const hookCommand=quote(process.execPath)+' '+quote(path.join(config.root,'channel/hook.mjs'))+' '+quote(configPath)+' '+quote(String(config.launchId||'none'));
 // A scoped agent runs on CC Agent's own configuration, kept in channel/agent-config, and
 // never on the host user's: loading the user settings would run the host's plugins
 // and hooks in every agent (an installed Discord plugin, for one, would post into a
@@ -261,6 +265,12 @@ const connectorDeny=tickedOnly?(connectorsKnown?ownerClaude.claudeAiMcpEverConne
 // denied by a permission rule, which holds where a hook is not run.
 const plugins=full?{ids:[],labels:[]}:ownerPlugins({home:process.env.HOME||'',mcpServers:ownerClaude.mcpServers,ticked:[...tickedMcp],envDirs:process.env.CLAUDE_CODE_PLUGIN_DIRS,projectDirs:[config.cwd,...allowDirs]});
 const pluginDeny=plugins.labels.map(n=>`mcp__${n}`);
+// The MCP servers Claude Code brings itself (code.claude.com/docs/en/mcp, the reserved names; ide:
+// /managed-mcp). --strict-mcp-config still lets claude-artifacts load (/cli-reference), and the
+// owner's own setting can turn Chrome's on, so each has its switch where there is one, and all are
+// denied by name, artifacts' built-in tool too. One an admin ticked by its name is let be, but only
+// while MCP servers are open in this launch (below).
+const BUILTIN_MCP={'claude-artifacts':['CLAUDE_CODE_DISABLE_ARTIFACT','1'],'claude-in-chrome':['CLAUDE_CODE_ENABLE_CFC','0'],ide:['CLAUDE_CODE_AUTO_CONNECT_IDE','false'],'computer-use':null,workspace:null,Claude_Preview:null,Claude_Browser:null};
 // Full access runs on the host's own Claude configuration: their settings, hooks, CLAUDE.md and rules, MCP servers and plugins, the
 // way they start sessions in tmux. Only an active admin's agent receives it
 // (launchAccess). Two things stay CC Agent's: its web channel and hooks, carried by a
@@ -288,7 +298,7 @@ const scope=full?{permissions:{...(own.permissions||{})}}:{
  // None of the owner's plugins (above); CC Agent's own comes with --plugin-dir.
  enabledPlugins:Object.fromEntries(plugins.ids.map(id=>[id,false])),
  env:{...(own.env||{}),CLAUDE_CODE_PLUGIN_DIRS:''},
- permissions:{allow:[...(own.permissions?.allow||[]).filter(r=>!/^mcp__/.test(r)),...(access.mcp||[]).map(n=>`mcp__${n}`),'Read','Edit','Write','Glob','Grep','Bash','WebSearch',...access.domains.map(d=>`WebFetch(domain:${d})`),...programs.map(x=>`Bash(${x.command})`),...toolResultsDirs.map(p=>`Read(/${p}/**)`)],deny:[...(own.permissions?.deny||[]),...connectorDeny,...pluginDeny,...(access.domains.length?[]:['WebFetch']),...excludeDirs.flatMap(p=>[`Read(/${p}/**)`,`Edit(/${p}/**)`]),...[...referenceDirs,...readOnlyDirs,...toolResultsDirs,...configDirs,...tmpConfigDirs,...toolDirs,...offLimits,...programDirs].map(p=>`Edit(/${p}/**)`)]},
+ permissions:{allow:[...(own.permissions?.allow||[]).filter(r=>!/^mcp__/.test(r)),...(access.mcp||[]).map(n=>`mcp__${n}`),'Read','Edit','Write','Glob','Grep','Bash','WebSearch',...access.domains.map(d=>`WebFetch(domain:${d})`),...programs.map(x=>`Bash(${x.command})`),...toolResultsDirs.map(p=>`Read(/${p}/**)`)],deny:[...(own.permissions?.deny||[]),...connectorDeny,...pluginDeny,...(access.domains.length?[]:['WebFetch']),`Edit(/${path.join(homeDir,'.claude','dev-mods')}/**)`,...excludeDirs.flatMap(p=>[`Read(/${p}/**)`,`Edit(/${p}/**)`]),...[...referenceDirs,...readOnlyDirs,...toolResultsDirs,...configDirs,...tmpConfigDirs,...toolDirs,...offLimits,...programDirs].map(p=>`Edit(/${p}/**)`)]},
 };
 // The workspace's own CLAUDE.md says what the folder is and whose rules apply. Claude Code
 // loads a project's AGENTS.md only where it finds no CLAUDE.md on the way up, so it also
@@ -328,7 +338,7 @@ const statusCommand=kind=>[process.execPath,STATUS_SCRIPT,kind,controlDir].map(q
 const statusSettings=config.contextStatus===true?{statusLine:{type:'command',command:statusCommand('main'),...ownerStatusLine},subagentStatusLine:{type:'command',command:statusCommand('subagents')}}:{};
 const ourStatus=v=>!!v&&typeof v==='object'&&typeof v.command==='string'&&v.command.includes(STATUS_SCRIPT);
 let ownStatusLine=false;
-const settings=path.join(controlDir,'settings.json');
+const settings=ofLaunch('settings','.json');
 // What the scope refuses reaches the server through Claude Code's own hooks
 // (server/scopeHooks.js): beside the hooks above, each event into this generation's spool
 // folder in the control folder, which the agent cannot read or write. Made here, a plain
@@ -454,16 +464,19 @@ const claude=runtimeTools.resolveOnPath('claude',env.PATH);
  const problem=!claude?'找不到 claude 程式（PATH）。':[claude.path,claude.real].some(f=>writable.some(d=>runtimeTools.inside(f,d)))?'claude 程式位於此 Agent 可寫入的資料夾內，已拒絕啟動。':'';
  if(problem){await bridge(config,'error',{message:problem}).catch(()=>{});process.exit(1);}
 }
-// Whether the Claude Code about to start takes the scope hooks: by the version its file is
-// named after (an official install, versions/<x.y.z>), else what it says to --version (10 s).
+// Whether the Claude Code about to start takes the scope hooks: by what it says to --version (10 s,
+// and once more if it failed or was slow, the server told in between that this launch is alive).
+// Never by its file's name or folder, which any launcher may choose.
 // Older or unknown, its settings are written without them, so the sandbox and deny rules are
 // never put at risk by keys it might not know; the server raises the notice either way.
-let scopeHooksOn=false;
+let scopeHooksOn=false,claudeVersion=null,gateOpen={open:full,why:null},gateAsk=null;
 if(!full){
  let version=null;
- if(/^\d+\.\d+\.\d+$/.test(path.basename(claude.real||claude.path)))version=path.basename(claude.real||claude.path);
- else try{version=/(\d+\.\d+\.\d+)/.exec(execFileSync(claude.path,['--version'],{cwd:config.cwd,env,encoding:'utf8',timeout:10000,stdio:['ignore','pipe','ignore']}))?.[1]||null;}catch{}
- scopeHooksOn=scopeHooks.hooksAccepted(version);
+ for(let again=0;again<2;again++){
+  if(again)await bridge(config,'heartbeat').catch(()=>{});
+  try{version=scopeHooks.versionOf(execFileSync(claude.path,['--version'],{cwd:config.cwd,env,encoding:'utf8',timeout:10000,killSignal:'SIGKILL',stdio:['ignore','pipe','ignore']}));break;}catch{}
+ }
+ scopeHooksOn=scopeHooks.hooksAccepted(version);claudeVersion=version;
  await bridge(config,'hook-check',{version,supported:scopeHooks.supported(version),hooks:scopeHooksOn}).catch(()=>{});
 }
 // Claude Code's built-in plugins (channel/builtinPlugins.mjs), read from the program about to
@@ -476,6 +489,18 @@ if(builtin){
  scope.permissions.deny=[...scope.permissions.deny,...off.deny];
  await bridge(config,'plugin-check',{known:builtin.known,names:builtin.names}).catch(()=>{});
 }
+// Whether web fetch and MCP servers may be open in this launch (scopeHooks.gateDecision): what
+// it would run under is told to the server, which keeps the proof that the scope gate ran under the
+// same before and answers with it. Without its answer (asked twice) there is none. Looked at last
+// before the start, so a program or a policy changed meanwhile is not the one proven.
+if(!full){
+ const policy=managedPolicy({home:homeDir}),root=config.root;
+ if(policy.source)console.error(`managed settings (${policy.state==='off'?'hooks switched off or limited':'cannot be told'}): ${policy.source}`);
+ const key=scopeHooks.gateKey({program:claude.path,version:claudeVersion,policy:policy.print,gate:['channel/scope-gate.sh','channel/scope-gate.mjs'].map(f=>path.join(root,f))});
+ let proof=null,unheard=false,unknown=false;gateAsk={launchId:config.launchId,version:claudeVersion,policy:policy.state,key};
+ for(let again=0;again<2&&gateAsk;again++)try{({proof,unheard,unknown}=await bridge(config,'gate-check',gateAsk));gateAsk=null;}catch(e){console.error('gate check: '+e.message);}
+ gateOpen=scopeHooks.gateDecision({version:claudeVersion,policy:policy.state,key,proof,unheard,unknown});
+}
 const scopeHookEntries=ownerConfig||!scopeHooksOn?{}:scopeHooks.hookSettings(path.join(config.root,'channel/scope-hook.sh'),spool);
 const scopedHooks={...hooks};for(const [event,list] of Object.entries(scopeHookEntries))scopedHooks[event]=[...(scopedHooks[event]||[]),...list];
 // The scope gate (channel/scope-gate.sh and .mjs): before any permission decision, so not
@@ -485,21 +510,67 @@ const scopedHooks={...hooks};for(const [event,list] of Object.entries(scopeHookE
 // launch are a file in the control folder, which the agent can neither read nor change; a
 // refusal is filed through the spool. The command ends in "|| exit 2": a gate script that is
 // missing or unreadable (126, 127) refuses too, where any exit but 2 would be a non-blocking
-// error to Claude Code.
+// error to Claude Code. The gate ends by itself within its limit; for a hook that still gives no
+// answer (it could not start, or the 15 s ran out) Claude Code lets the call go on, by its
+// documentation, unless the hook says onFailure "block", which it takes from 2.1.295. Older, or a
+// version that could not be told, that cannot be asked for. And a hook only holds a call when Claude
+// Code runs it, which an organization's managed settings can prevent. So web fetch and the MCP
+// servers besides CC Agent's own are open only when gateOpen says so (above); any other launch has
+// none of them, with the gate there all the same: it is seen to run by the executive calls it marks
+// (scopeHooks.gateFiles), and the server says why and starts the agent again once it was. A
+// project's settings could switch every hook off (disableAllHooks); these come first, so it is said here.
+// The marks the gate leaves (scopeHooks.gateArrival) are for a launch that is seen to begin, too:
+// the server hands an open one no message before its SessionStart hook was heard (agentStore.js
+// startUnheard), so a policy that came with this very start is met before any work.
+const gateBlocks=ownerConfig||scopeHooks.failureBlocks(claudeVersion);
+const OFF='so WebFetch and every MCP server but the executive one are off until ';
+const OFF_WHY={
+ gate:`This Claude Code (${claudeVersion}) is too old for CC Agent to hold them to your scope (${scopeHooks.FAILURE_MIN} or later is needed), ${OFF}it is updated and you are reconnected.`,
+ 'gate-unread':`This Claude Code's version could not be read, so CC Agent cannot be sure to hold them to your scope, ${OFF}you are reconnected.`,
+ 'gate-policy':`This computer's managed settings for Claude Code switch hooks off or limit them, and CC Agent holds these to your scope with a hook, ${OFF}that is changed and you are reconnected.`,
+ 'gate-policy-unread':`It could not be told whether this computer's managed settings for Claude Code let CC Agent's check run, ${OFF}that can be told and you are reconnected.`,
+ 'gate-unheard':`CC Agent did not hear the last session with them on begin, ${OFF}Claude Code or its managed settings change, or the owner reconnects you and the check is seen to run.`,
+ 'gate-unknown':`CC Agent could not tell which process on this computer runs your session, so it could not be sure to stop that one when it has to, ${OFF}it can. There is nothing for you to do about it.`,
+ 'gate-proving':`CC Agent has not yet seen its check of them run under this Claude Code, ${OFF}it has. Your own executive calls show it; CC Agent then reconnects you once you are idle, or asks the owner to, and opens them if nothing it was seen under has changed. There is nothing for you to do about it.`,
+};
 if(!ownerConfig){
- const rulesFile=path.join(path.dirname(settings),'scope-gate.json');
+ const rulesFile=ofLaunch('scope-gate','.json');
  writeFresh(rulesFile,JSON.stringify({domains:access.domains||[],mcp:[...tickedMcp].flatMap(n=>n.startsWith('claude_ai_')?connectorNames(n.slice(10)):[n])}));
  // Claude Code heads a refusal it shows the agent with the hook's command, so the command is
  // short: a wrapper of this launch's in the control folder, which holds the other paths (Claude
  // Code has no environment of a hook's own).
  const q=x=>"'"+String(x).replace(/'/g,"'\\''")+"'";
- const wrapper=path.join(path.dirname(settings),'scope-gate');
- writeFresh(wrapper,'#!/bin/sh\nexec /bin/sh '+[path.join(config.root,'channel/scope-gate.sh'),process.execPath,path.join(config.root,'channel/scope-gate.mjs'),spool,path.join(config.root,'channel/scope-hook.sh'),rulesFile].map(q).join(' ')+'\n');
- const gate={type:'command',command:'/bin/sh '+q(wrapper)+' || exit 2',timeout:15};
+ const wrapper=ofLaunch('scope-gate'),count=scopeHooks.gateFiles(controlDir,config.launchId);
+ // Not this launch's own closed: CC Agent may have taken back already what it is about to open.
+  for(const n of fs.readdirSync(controlDir))if(/^gate-(marks|open|closed|lost)\./.test(n)&&n!==path.basename(count.closed))fs.rmSync(path.join(controlDir,n),{recursive:true,force:true});
+ // An earlier launch's settings, gate and MCP file stay while they may be in use: a Claude Code that read
+ // its settings again and found none would go on without the gate and the sandbox.
+ const running=processes.list();
+ if(running)for(const n of fs.readdirSync(controlDir))if(/^(settings|scope-gate|mcp)\.[0-9a-f-]{36}(\.json)?$/.test(n)&&!n.includes(config.launchId))try{const id=n.split('.')[1];if(fs.statSync(path.join(controlDir,n)).mtimeMs<Date.now()-864e5&&!running.some(p=>p.command.includes(id)))fs.rmSync(path.join(controlDir,n),{force:true});}catch{}
+ fs.mkdirSync(count.marks,{mode:0o700});
+ writeFresh(wrapper,'#!/bin/sh\nexec /bin/sh '+[path.join(config.root,'channel/scope-gate.sh'),process.execPath,path.join(config.root,'channel/scope-gate.mjs'),spool,path.join(config.root,'channel/scope-hook.sh'),rulesFile,count.marks].map(q).join(' ')+'\n');
+ const gate={type:'command',command:'/bin/sh '+q(wrapper)+' || exit 2',timeout:15,...(gateBlocks?{onFailure:'block'}:{})};
  scopedHooks.PreToolUse=[...(scopedHooks.PreToolUse||[]),{matcher:access.domains.length?'WebFetch|mcp__.*':'mcp__.*',hooks:[gate]}];
+ const builtinOff=Object.keys(BUILTIN_MCP).filter(n=>!gateOpen.open||!tickedMcp.has(n));
+ for(const n of builtinOff)if(BUILTIN_MCP[n])env[BUILTIN_MCP[n][0]]=BUILTIN_MCP[n][1];
+ if(builtinOff.includes('claude-artifacts'))scope.enableArtifact=false;
+ scope.permissions.deny=[...new Set([...scope.permissions.deny,...builtinOff.map(n=>`mcp__${n}`),...(builtinOff.includes('claude-artifacts')?['Artifact']:[])])];
+ if(gateOpen.open&&(access.domains.length||tickedMcp.size))writeFresh(count.open,'');
+ if(!gateOpen.open){
+  scope.disableClaudeAiConnectors=true;env.ENABLE_CLAUDEAI_MCP_SERVERS='false';
+  scope.permissions.deny=[...new Set([...scope.permissions.deny,'WebFetch',...[...tickedMcp].filter(n=>n!=='executive').flatMap(n=>n.startsWith('claude_ai_')?connectorNames(n.slice(10)):[n]).map(n=>`mcp__${n}`)])];
+  writeFresh(mcpFile,JSON.stringify({mcpServers:{executive:{alwaysLoad:true,command:process.execPath,args:[path.join(config.root,'channel/server.mjs'),configPath]}}}));
+  if(!args.includes('--strict-mcp-config'))args.splice(args.indexOf('--mcp-config')+2,0,'--strict-mcp-config');
+  const tools=args.indexOf('--tools')+1;args[tools]=args[tools].split(',').filter(x=>x!=='WebFetch').join(',');
+  const notes=path.join(config.cwd,'CLAUDE.md');
+  if(access.domains.length||tickedMcp.size)writeFresh(notes,fs.readFileSync(notes,'utf8')+'\n## Web fetch and MCP servers are off\n\n'+OFF_WHY[gateOpen.why]+' Tell the owner if a task needs them.\n');
+ }
 }
-if(!ownerConfig)writeFresh(settings,JSON.stringify({...own,...scope,...statusSettings,enabledMcpjsonServers:[...new Set([...(own.enabledMcpjsonServers||[]),'executive'])],autoMemoryEnabled:false,claudeMdExcludes:[...(own.claudeMdExcludes||[]),...claudeMdExcludes],hooks:scopedHooks}));
+if(!ownerConfig)writeFresh(settings,JSON.stringify({...own,...scope,...statusSettings,disableAllHooks:false,enabledMcpjsonServers:[...new Set([...(own.enabledMcpjsonServers||[]),'executive'])],autoMemoryEnabled:false,claudeMdExcludes:[...(own.claudeMdExcludes||[]),...claudeMdExcludes],hooks:scopedHooks}));
 const child=spawn(claude.path,args,{cwd:config.cwd,env,stdio:'inherit'});
+// Whose hooks are this terminal's (hook.mjs elsewhere), and which process CC Agent may end as this
+// launch's (processes.cjs).
+if(child.pid)try{processes.record(controlDir,config.launchId,child.pid,writeFresh);}catch{}
 child.on('error',e=>{bridge(config,'error',{message:e.message}).finally(()=>process.exit(1));});
 // How it ended goes with it, for the agent monitor: the exit code or the signal that ended it,
 // and the last lines on its screen, read while this pane is still there.
@@ -540,5 +611,6 @@ process.on('unhandledRejection',e=>{if(ended)return;fault={text:new Date().toISO
 const keepEnd=how=>{if(ended)return;ended=how;try{writeFresh(path.join(controlDir,'runner-end.json'),JSON.stringify({launchId:config.launchId,how,at:new Date().toISOString(),...(fault?{fault:fault.text}:{})}));}catch{}};
 process.on('exit',code=>keepEnd('exit '+code));
 let toldFaults=0;
-const pulse=setInterval(()=>{const told=faults>toldFaults?fault:null;if(told)toldFaults=told.count;bridge(config,'heartbeat',told?{fault:told}:undefined).then(r=>{channelQuietMs=Number(r?.channelQuietMs)||0;}).catch(()=>{if(told&&toldFaults===told.count)toldFaults=told.count-1;channelQuietMs=0;});},5000);
+// Not heard as it started: told now, of a launch that runs without what the gate holds.
+const pulse=setInterval(()=>{if(gateAsk){const ask=gateAsk;gateAsk=null;bridge(config,'gate-check',{...ask,late:true}).catch(()=>{gateAsk=ask;});}const told=faults>toldFaults?fault:null;if(told)toldFaults=told.count;bridge(config,'heartbeat',told?{fault:told}:undefined).then(r=>{channelQuietMs=Number(r?.channelQuietMs)||0;}).catch(()=>{if(told&&toldFaults===told.count)toldFaults=told.count-1;channelQuietMs=0;});},5000);
 for(const sig of ['SIGTERM','SIGINT','SIGHUP'])process.on(sig,()=>{keepEnd(sig);clearInterval(pulse);clearInterval(later);child.kill('SIGTERM');});

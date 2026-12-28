@@ -29,7 +29,7 @@ const scanBody=n=>'有 '+(Number.isInteger(n)&&n>0?n:'多')+' 次讀不到被擋
 // Several reports of one agent in one push (notifications.js batchNotification).
 // CC Agent's notice that some refusals may not be filed (the hooks did not fire, an event
 // could not be read): how many times.
-const hooksBody=n=>'範圍報告可能不完整（'+(Number.isInteger(n)&&n>0?n:'多')+' 次），點開查看';
+const hooksBody=n=>'範圍檢查或報告有狀況（'+(Number.isInteger(n)&&n>0?n:'多')+' 次），點開查看';
 const batchBody=n=>'又有 '+(Number.isInteger(n)&&n>0?n:'多')+' 張新的報告單，點開審查';
 // Names an agent chose (its title, a tool's name) without direction marks or other
 // characters that show nothing, so they cannot turn the line around.

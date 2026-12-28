@@ -32,6 +32,7 @@
 // Not caught: a refusal the command swallows (`| head`, `|| true`): Claude Code reports success.
 const fs = require('node:fs');
 const path = require('node:path');
+const { createHash } = require('node:crypto');
 
 const SPOOL = 'scope-spool';
 // The Claude Code these hooks were measured on (PermissionDenied, PostToolBatch and
@@ -39,6 +40,9 @@ const SPOOL = 'scope-spool';
 // written into --settings only from HOOKS_MIN, where both event names exist, so an older
 // Claude Code never meets a settings file it might refuse whole, sandbox and deny rules with it.
 const MIN_VERSION = '2.1.322', HOOKS_MIN = '2.1.318';
+// From here a hook can ask that a call be blocked when the hook itself fails or runs out of time
+// (onFailure, https://code.claude.com/docs/en/hooks); the scope gate needs it (channel/runner.mjs).
+const FAILURE_MIN = '2.1.295';
 const EVENTS = new Set(['PermissionDenied', 'PostToolBatch', 'PostToolUseFailure', 'PreToolUse']);
 const FILE_TOOLS = ['Read', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Glob', 'Grep', 'LS'];
 const FILE_TOOL = new Set(FILE_TOOLS);
@@ -75,9 +79,94 @@ function atLeast(a, b) {
   for (let i = 0; i < 3; i += 1) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); }
   return true;
 }
-const VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,6}$/;
-const supported = (version) => typeof version === 'string' && VERSION.test(version) && atLeast(version, MIN_VERSION);
-const hooksAccepted = (version) => typeof version === 'string' && VERSION.test(version) && atLeast(version, HOOKS_MIN);
+const VERSION = /^(\d{1,4}\.\d{1,4}\.\d{1,6})(-[0-9A-Za-z.-]{1,20})?$/;
+const isVersion = (version) => typeof version === 'string' && VERSION.test(version);
+// A pre-release (2.1.295-beta.1) comes before the version it is named after and may lack what that
+// one brought, so it counts only when its number is above the one asked for.
+function reaches(version, min) {
+  const m = typeof version === 'string' ? VERSION.exec(version) : null;
+  return !!m && atLeast(m[1], min) && !(m[2] && m[1] === min);
+}
+const supported = (version) => reaches(version, MIN_VERSION);
+const hooksAccepted = (version) => reaches(version, HOOKS_MIN);
+const failureBlocks = (version) => reaches(version, FAILURE_MIN);
+// Whether a launch of a scoped agent may have web fetch and MCP servers besides CC Agent's own,
+// which only the scope gate (channel/scope-gate.sh) holds to the scope: {open, why}. Asked by the
+// runner, which starts Claude Code accordingly, and by the server, which keeps the proof. Open only
+// when everything says that this Claude Code runs the gate; anything else, or not knowing, is not.
+//   version: what the program said (versionOf); policy: managedPolicy's state;
+//   key: what the gate would run under now (gateKey); proof: the key of the last launch of this
+//   agent in which the gate was seen to run (gateArrival); unheard: under this key an open launch of
+//   it was not heard to begin (agentStore.js startUnheard); unknown: under this key the process that ran
+//   the session was not known for certain, so it could not be held or ended (agentStore.js gateUnknown).
+function gateDecision({ version, policy, key, proof, unheard, unknown }) {
+  const why = !isVersion(version) ? 'gate-unread' : !failureBlocks(version) ? 'gate'
+    : policy === 'off' ? 'gate-policy' : policy !== 'clear' ? 'gate-policy-unread'
+      : unknown ? 'gate-unknown' : unheard ? 'gate-unheard' : typeof key !== 'string' || !key || key !== proof ? 'gate-proving' : null;
+  return { open: why === null, why };
+}
+// One word for the Claude Code program (its real file, size, time and version), the managed settings
+// (managedPolicy's print) and the gate's own files; null when one of them cannot be looked at.
+function gateKey({ program, version, policy, gate }) {
+  const sha = (x) => createHash('sha256').update(x).digest('hex');
+  try {
+    const real = fs.realpathSync(program), s = fs.statSync(real);
+    return sha(JSON.stringify([real, s.size, s.mtimeMs, version, policy, ...gate.map((f) => sha(fs.readFileSync(f)))]));
+  } catch { return null; }
+}
+// Seeing the gate run. It is asked about every MCP call, CC Agent's own executive tools included,
+// and leaves a mark for each of those it lets through, as its last act before it says so: an empty
+// file <tool>.<process> in marks, a folder of this launch's made by the runner in the control folder,
+// where the agent can neither read nor write. A call that arrives (channel/server.mjs) takes one mark
+// of its own tool away, one made in the last GATE_FRESH_MS; with none there, it was not put to the
+// gate. So a mark serves once, for that tool. One whose call never came (interrupted, or refused after
+// the gate by a permission rule or another hook) is left over: until it is GATE_FRESH_MS old it can
+// stand in for one later call of that tool which the gate was not asked about, and several of them for
+// as many. They cannot be told from those of calls still on their way, which arrive in any order, so
+// they are not thrown away sooner. The time is longer than a call takes to get here: another
+// PreToolUse hook, an organization's own, may answer after the gate, and Claude Code waits for all.
+// open: there while this launch has web fetch or MCP servers open, and what the gate asks for last,
+// before it lets a call to one of them through; closed: they were taken back from this launch, which the
+// gate and nothing in the running Claude Code decides (gateClose); lost: written by the channel server
+// when a call came without its mark, for a service that is away (agentStore.js takeLost).
+const GATE_FRESH_MS = 10_000;
+const gateFiles = (control, launchId) => Object.fromEntries(['marks', 'open', 'closed', 'lost'].map((n) => [n, path.join(control, `gate-${n}.${launchId || 'none'}`)]));
+// Takes web fetch and MCP servers back from a launch, however long its Claude Code still runs: from here
+// on the gate refuses every call to them, and CC Agent's own tools go on. Renamed, which needs no room on
+// the disk; not there yet (the runner is about to write it), closed is made, which counts for more.
+// Whether it is so now.
+function gateClose({ open, closed }) {
+  try { fs.renameSync(open, closed); return true; } catch {}
+  try { fs.writeFileSync(closed, '', { mode: 0o600 }); return true; } catch {}
+  try { fs.rmSync(open, { force: true }); } catch {}
+  return !fs.existsSync(open);
+}
+// Whether this launch was started with them, taken back since or not.
+const gateWasOpen = ({ open, closed }) => fs.existsSync(open) || fs.existsSync(closed);
+// Takes the mark of one arrived call: whether there was one.
+function gateArrival({ marks }, tool, now = Date.now()) {
+  const found = [];
+  try {
+    if (!fs.lstatSync(marks).isDirectory()) return false;
+    for (const name of fs.readdirSync(marks)) {
+      const file = path.join(marks, name);
+      let age; try { age = Math.abs(now - fs.lstatSync(file).mtimeMs); } catch { continue; }
+      if (age > GATE_FRESH_MS) fs.rmSync(file, { force: true });
+      else if (name.slice(0, name.lastIndexOf('.')) === encodeURIComponent(tool)) found.push({ file, age });
+    }
+  } catch { return false; }
+  // The newest first, so one left over is not kept alive by those that follow it.
+  for (const { file } of found.sort((a, b) => a.age - b.age)) try { fs.unlinkSync(file); return true; } catch {}
+  return false;
+}
+// The version in what "claude --version" printed: "2.1.322 (Claude Code)" on a line of its own. Any
+// other number there is not Claude Code's (a launcher's banner, node's version, a date, an address);
+// no such line, or two that differ, is unknown (null).
+function versionOf(said) {
+  const found = new Set([...String(said).matchAll(/^(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?) \(Claude Code\)\r?$/gm)].map((m) => m[1]));
+  const [version] = found;
+  return found.size === 1 && isVersion(version) ? version : null;
+}
 
 const spoolDir = (control) => path.join(control, SPOOL);
 
@@ -100,7 +189,7 @@ const fsp = fs.promises;
 // When this server first saw each .in. file (list), by its monotonic clock; let go once gone.
 const firstSeen = new Map();
 const PENDING = 'pending.count', HEARD = 'heard', BAD = 'scope-bad', BAD_KEPT = 100, BAD_DAYS = 7;
-const MARKERS = [{ file: 'dropped.count', tag: 'dropped', why: 'full' }, { file: 'large.count', tag: 'large', why: 'cut' }];
+const MARKERS = [{ file: 'dropped.count', tag: 'dropped', why: 'full' }, { file: 'large.count', tag: 'large', why: 'cut' }, { file: 'unchecked.count', tag: 'unchecked', why: 'unchecked' }];
 const ownFolder = (st) => st.isDirectory() && !st.isSymbolicLink() && (typeof process.getuid !== 'function' || st.uid === process.getuid());
 async function list(dir, cache = new Map()) {
   let st;
@@ -373,4 +462,4 @@ function classify(events, ids = [], used = new Set()) {
   return out;
 }
 
-module.exports = { MIN_VERSION, HEARD, hookSettings, supported, hooksAccepted, spoolDir, list, read, remove, restartCount, quarantine, classify };
+module.exports = { MIN_VERSION, FAILURE_MIN, HEARD, hookSettings, supported, hooksAccepted, failureBlocks, gateDecision, gateKey, gateFiles, gateClose, gateWasOpen, gateArrival, GATE_FRESH_MS, isVersion, versionOf, spoolDir, list, read, remove, restartCount, quarantine, classify };

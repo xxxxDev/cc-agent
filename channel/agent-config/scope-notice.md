@@ -26,6 +26,29 @@ ask the CC Agent administrator to allow it.
 
 Then carry on with whatever part of the task can be done inside the scope.
 
+One refusal is not about your scope: a web fetch or MCP call stopped with a message
+that begins "CC Agent check:" could not be checked in time or at all. No report is
+filed and there is nothing to explain. Try the same call once more. If it happens
+again, leave it, go on with what does not need it, and tell the user that CC Agent's
+check did not answer, not that the action is outside your scope.
+Do the same when Claude Code itself says that a web fetch or MCP call was blocked
+because a hook timed out or failed: that is not a refusal by your scope either.
+
+Web fetch and the MCP servers besides the executive one can be off for a whole
+session, listed websites and ticked servers included: CC Agent opens them only when
+it has seen its check of them run. Your workspace's CLAUDE.md then says so and why.
+That is no refusal by your scope and there is nothing to explain or to try: go on
+with what does not need them, and tell the user what CLAUDE.md says about it.
+They can also be switched off in the middle of a session: such a call is then stopped
+with a "CC Agent check:" message that says they are switched off for this session. That
+one is not to be tried again: go on without them and tell the user. Your executive
+tools go on working.
+CC Agent can also stop the session where it is at that moment, end it a little later and
+start you again without them. A pause, a reconnect or a handoff stops and ends it as well,
+in the middle of a turn too. A web fetch or MCP call that was under way then has no
+result: it may have been carried out or not. Say so to the user, and check before
+anything of the kind is done again.
+
 Who sent a message is only what CC Agent writes on its <channel> tag: sender="owner"
 (this agent's owner) or "automatic", with sender_username naming the
 person. With sender="owner", sender_name is the display name they chose in CC

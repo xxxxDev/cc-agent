@@ -3,11 +3,11 @@ import http from 'node:http';import https from 'node:https';
 // queue does, Node 24's fetch throws setTypeOfService EINVAL from a socket event, where no catch
 // of the caller's reaches it, and the whole process ended: agents went offline with nothing said.
 // Here every failure of a call is that call's own rejection. One connection a call,
-// so none is taken up again just as the server lets go of it.
-export async function bridge(config,action,data,{timeout=8000}={}){
+// so none is taken up again just as the server lets go of it. signal: the caller's own end to a call.
+export async function bridge(config,action,data,{timeout=8000,signal}={}){
  const url=new URL(`${config.server}/bridge/${config.conversationId}/${action}`),body=JSON.stringify(data||{});
  const {status,text}=await new Promise((resolve,reject)=>{
-  const req=(url.protocol==='https:'?https:http).request(url,{method:'POST',agent:false,signal:AbortSignal.timeout(timeout),
+  const req=(url.protocol==='https:'?https:http).request(url,{method:'POST',agent:false,signal:signal?AbortSignal.any([AbortSignal.timeout(timeout),signal]):AbortSignal.timeout(timeout),
    headers:{authorization:`Bearer ${config.token}`,'content-type':'application/json','content-length':Buffer.byteLength(body)}},res=>{
    const parts=[];res.on('data',d=>parts.push(d));res.on('error',reject);
    res.on('end',()=>resolve({status:res.statusCode,text:Buffer.concat(parts).toString('utf8')}));
