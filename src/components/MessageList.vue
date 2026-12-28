@@ -496,9 +496,11 @@ function onMarkdownClick(event){
 /* A code block wraps instead of scrolling sideways,
    leaving room on the right for its copy button. */
 .message-markdown :deep(pre) {margin:0 0 .7em;padding:12px 44px 12px 14px;border-radius:10px;background:color-mix(in srgb,currentColor 8%,transparent);border:1px solid color-mix(in srgb,currentColor 12%,transparent);white-space:pre-wrap;overflow-wrap:anywhere;overflow-x:visible;line-height:1.5;}
-.message-markdown :deep(.md-code) {position:relative;}
-.message-markdown :deep(.md-code > pre) {margin-bottom:.7em;}
-.message-markdown :deep(.md-copy) {position:absolute;top:6px;right:6px;display:flex;align-items:center;justify-content:center;width:30px;height:30px;padding:0;border:0;border-radius:8px;background:color-mix(in srgb,currentColor 12%,transparent);color:inherit;opacity:.75;cursor:pointer;}
+/* In one grid cell with its block, the button stays in sight at the top while a long block is read
+   past it, and stops at the block's end. */
+.message-markdown :deep(.md-code) {display:grid;grid-template-columns:minmax(0,1fr);}
+.message-markdown :deep(.md-code > pre) {grid-area:1/1;min-width:0;margin-bottom:.7em;}
+.message-markdown :deep(.md-copy) {grid-area:1/1;justify-self:end;align-self:start;position:sticky;top:6px;font:inherit;margin:6px 6px calc(.7em + 6px) 0;display:flex;align-items:center;justify-content:center;width:30px;height:30px;padding:0;border:0;border-radius:8px;background:color-mix(in srgb,currentColor 12%,transparent);color:inherit;opacity:.75;cursor:pointer;}
 @media (hover:hover) and (pointer:fine) {.message-markdown :deep(.md-copy:hover) {opacity:1;}}
 .message-markdown :deep(.md-copy .icon) {font-size:16px;}
 /* Inline code copies on a click, so it reads as something to press. */
