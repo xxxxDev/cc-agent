@@ -5417,7 +5417,7 @@ const withinScope=(c,f)=>!f.check&&!f.feed&&(f.script?.domains||[]).every(d=>age
 // it off and on again on the page (updateSchedule), makes it the admin's, and so does a run now.
 const startedAlone=x=>x.proposedBy==='agent'&&!!x.approvedAt&&x.approvedAt===x.createdAt;
 const stillStarts=(c,x)=>!startedAlone(x)||!!x.pendingRun?.manual||fullAccess(c)||(x.own?startsOwnSchedule(c,x):withinScope(c,x));
-const NOT_ALLOWED='這個排程沒有經過管理員核准就開始，現在超出了角色或 Agent 範圍允許的。要繼續的話，請管理員在排程頁把它關掉再打開。';
+const NOT_ALLOWED='not-allowed',NOT_ALLOWED_TEXT='這個排程沒有經過管理員核准就開始，現在超出了角色或 Agent 範圍允許的。要繼續的話，請管理員在排程頁把它關掉再打開。';
 // The schedules, as the page shows them: an admin sees every agent's, a member
 // only their own, and only an admin changes them (members do not manage their own).
 function scheduleView(x,admin=false){const c=state.conversations.find(c=>c.id===x.conversationId);return {id:x.id,conversationId:x.conversationId,agentTitle:c?.title||x.agentTitle||'',agentArchived:!c||!!c.archived,agentPaused:!!c?.pausedByOwner,owner:x.owner,name:x.name,prompt:x.prompt,reason:x.reason||'',proposedBy:x.proposedBy,status:x.status,whenPaused:x.whenPaused,frequency:x.frequency,createdAt:x.createdAt,nextAt:x.nextAt,lastRun:x.lastRun||null,runs:x.runs||[],failures:x.failures||0,waiting:!!x.pendingRun,...(x.script?{kind:'script',onResult:x.onResult,script:{interpreter:x.script.interpreter,source:x.script.source,hash:x.script.hash,domains:x.script.domains,timeoutSeconds:x.script.timeoutSeconds},running:!!x.pendingRun?.scriptRunning}:x.check?{kind:'check',onResult:x.onResult,check:{id:x.check,name:scheduleChecks.get(x.check)?.name||x.check,missing:!scheduleChecks.get(x.check),changed:!!x.checkSig&&!!scheduleChecks.get(x.check)&&scheduleChecks.signature(x.check)!==x.checkSig,...(admin?{command:scheduleChecks.get(x.check)?.command||null}:{})},running:!!x.pendingRun?.scriptRunning}:x.feed?{kind:'feed',onResult:'agent',feed:{url:x.feed.url,title:x.feedTitle||''},running:!!x.pendingRun?.scriptRunning}:{kind:'agent'}),until:x.until||null,quiet:x.quiet||null};}
@@ -5465,8 +5465,9 @@ const SCHEDULE_RUNS_KEPT=30,SCHEDULE_FAILURES_TOLD=2;
 const takesMessages=(c,g)=>g.ready&&['ready','busy'].includes(g.phase)&&!g.compacting&&!g.manualCompact&&!c.pendingRotation;
 function scheduleRun(x,values){scheduleStore.patch(x.id,values);}
 // One run's outcome: the history, the last run, and the failure count, in one write.
-function scheduleEnd(x,at,outcome,detail,{messageId=null,manual=!!x.pendingRun?.manual,extra={},output=''}={}){
- const run={at,outcome,messageId,detail,...(manual?{manual:true}:{}),...(output?{output}:{})};
+function scheduleEnd(x,at,outcome,detail,{messageId=null,manual=!!x.pendingRun?.manual,extra={},output='',code=''}={}){
+ // code: a reason the page has its own words for; detail stays for what does not know it.
+ const run={at,outcome,messageId,detail,...(code?{code}:{}),...(manual?{manual:true}:{}),...(output?{output}:{})};
  const failures=outcome==='failed'?(x.failures||0)+1:['sent','notified','nothing'].includes(outcome)?0:(x.failures||0);
  const tell=outcome==='failed'&&failures===SCHEDULE_FAILURES_TOLD;
  const quietEnd=tell?require('./schedules').afterQuiet(x.quiet):null;
@@ -5565,7 +5566,7 @@ function runSchedules({now=Date.now(),ownerActive,only}={}){
   }
   if(!c||c.archived){scheduleEnd(x,at,'failed','Agent 已刪除');continue;}
   if(!ownerActive(c.owner)||role==='off'){scheduleEnd(x,at,'skipped',ownerOff(c.owner));continue;}
-  if(!stillStarts(c,x)){scheduleEnd(x,at,'skipped',NOT_ALLOWED);continue;}
+  if(!stillStarts(c,x)){scheduleEnd(x,at,'skipped',NOT_ALLOWED_TEXT,{code:NOT_ALLOWED});continue;}
   // A background script runs first, whatever the agent is doing; only a result it
   // is to handle goes on to the agent.
   if(feedResultStale(x)){scheduleRun(x,{pendingRun:freshFeedRun(x.pendingRun)});x=scheduleStore.get(x.id);if(!x)continue;}

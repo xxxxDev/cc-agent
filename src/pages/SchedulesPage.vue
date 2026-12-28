@@ -229,8 +229,8 @@
             <f7-block-title>{{ ct('執行紀錄') }}</f7-block-title>
             <div class="list inset schedule-runs"><ul>
               <li v-for="(run, i) in draft.runs" :key="run.at + i" :class="'outcome-' + run.outcome">
-                <a v-if="run.messageId" href="#" class="item-link item-content run-row" @click.prevent="openRun(run)"><div class="item-inner"><div class="item-title">{{ shortTime(run.at) }}{{ run.manual ? ' · ' + ct('手動') : '' }}<div v-if="run.detail" class="item-footer">{{ run.detail }}</div></div><div class="item-after">{{ outcomeText(run.outcome) }}</div></div></a>
-                <div v-else class="item-content run-row"><div class="item-inner"><div class="item-title">{{ shortTime(run.at) }}{{ run.manual ? ' · ' + ct('手動') : '' }}<div v-if="run.detail" class="item-footer">{{ run.detail }}</div></div><div class="item-after">{{ outcomeText(run.outcome) }}</div></div></div>
+                <a v-if="run.messageId" href="#" class="item-link item-content run-row" @click.prevent="openRun(run)"><div class="item-inner"><div class="item-title">{{ shortTime(run.at) }}{{ run.manual ? ' · ' + ct('手動') : '' }}<div v-if="runReason(run)" class="item-footer">{{ ct(runReason(run)) }}</div></div><div class="item-after">{{ outcomeText(run.outcome) }}</div></div></a>
+                <div v-else class="item-content run-row"><div class="item-inner"><div class="item-title">{{ shortTime(run.at) }}{{ run.manual ? ' · ' + ct('手動') : '' }}<div v-if="runReason(run)" class="item-footer">{{ ct(runReason(run)) }}</div></div><div class="item-after">{{ outcomeText(run.outcome) }}</div></div></div>
                 <!-- What the script printed last, three lines until tapped. -->
                 <pre v-if="run.output" class="run-output" :class="{ open: openOutputs[run.at + i] }" @click="openOutputs[run.at + i] = !openOutputs[run.at + i]"><span>{{ run.output }}</span></pre>
               </li>
@@ -260,7 +260,7 @@ import { t, lang } from '../js/i18n.js';
 import { ct, listJoin } from '../js/agent-i18n.js';
 import { activeTab } from '../js/tab-session.js';
 import { sheetSwipe, guardSheet, closeAsking } from '../js/sheetSwipe.js';
-import { MAX_DATES, MAX_DOMAINS, WEEKDAYS, WEEK_ORDER, editableFrequency, frequencyFor, frequencyText, interpreterLabel, parseDomains, scheduleFocus, shortHash, shortTime, timeoutFor, untilText, validDate, validTime, weekdayLabel } from '../js/schedules.js';
+import { MAX_DATES, MAX_DOMAINS, WEEKDAYS, WEEK_ORDER, editableFrequency, frequencyFor, frequencyText, interpreterLabel, parseDomains, runReason, scheduleFocus, shortHash, shortTime, timeoutFor, untilText, validDate, validTime, weekdayLabel } from '../js/schedules.js';
 
 const workspace = inject('workspace', null);
 const zh = computed(() => lang.value === 'zh-TW');
@@ -385,7 +385,7 @@ function replace(next) {
 
 function showRun(s) {
   const run = s.lastRun;
-  f7.dialog.alert([shortTime(run.at), run.detail].filter(Boolean).join('\n'), outcomeText(run.outcome));
+  f7.dialog.alert([shortTime(run.at), ct(runReason(run))].filter(Boolean).join('\n'), outcomeText(run.outcome));
 }
 
 // A mouse swipe ends in a click on the row it dragged, and a tap on a row whose

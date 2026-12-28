@@ -1388,6 +1388,16 @@ const english = {
   "平常不執行，收到訊息時才執行下面那支程式一次。程式以這台電腦擁有者的身分在沙盒外執行，碰得到擁有者碰得到的一切；只有管理員能建立和使用。": "Nothing runs until a message arrives; then the program below runs once. It runs as the owner of this computer, outside the sandbox, and can reach everything the owner can. Only admins can make and use such agents.",
   "這台伺服器（Windows）不支援指令型 Agent。": "This server (Windows) does not support command agents.",
   "指令型 Agent 的程式": "Command agents' program",
+  "擁有者的角色不能使用 Agent": "The owner's role may not use agents",
+  "擁有者帳號已停用": "The owner's account is disabled",
+  "Agent 已刪除": "The agent was deleted",
+  "Agent 沒有在執行": "The agent was not running",
+  "Agent 一直沒有上線": "The agent never came online",
+  "Agent 由你暫停中，等到下次仍未上線": "You paused the agent, and it was not back before the next run was due",
+  "Agent 十分鐘內沒有啟動完成": "The agent did not finish starting within ten minutes",
+  "已過到期日，排程已關閉": "Past its end date, so the schedule was switched off",
+  "排程已關閉": "The schedule was switched off",
+  "請輸入 Agent 名稱，不能空白": "Enter a name for the agent. It cannot be empty.",
   "程式的完整路徑，不含參數。訊息從標準輸入交給它，它印出來的就是回覆；寫法見 docs/COMMAND-AGENTS.md。": "The program's full path, without arguments. It gets the message on standard input, and what it prints is the reply. How to write one: docs/COMMAND-AGENTS.md.",
   "執行時把這些資料夾告訴程式，請它只讀不改。程式不在沙盒裡，CC Agent 不會擋它讀寫別的地方。": "The program is told of these folders when it runs, to read and not to change. It is not in the sandbox: CC Agent does not keep it from anywhere else.",
   "平常不執行，收到訊息時才執行管理頁指定的程式一次，跑完就結束。只傳文字，不傳附件；答案整段出現。": "Nothing runs until a message arrives; then the program named on the Admin page runs once and ends. Text only, no attachments; the answer appears all at once.",
@@ -1427,8 +1437,9 @@ const english = {
 };
 // {product} in a text is the product's name (productConfig.js), so the account and
 // settings texts need no product name of their own.
-// Nothing (null, undefined) is nothing, not the words "null" or "undefined".
-export function ct(text) { if (text == null) return ''; return String(lang.value === 'zh-TW' ? text : (english[text] ?? text)).replaceAll('{product}', PRODUCT.name); }
+// Nothing (null, undefined) is nothing, not the words "null" or "undefined". What the server puts on
+// the lines after a reason (an agent, a folder) stays as it is.
+export function ct(text) { if (text == null) return ''; return String(lang.value === 'zh-TW' ? text : (english[text] ?? String(text).replace(/^.*(?=\n)/, (why) => english[why] ?? why))).replaceAll('{product}', PRODUCT.name); }
 // A reason with what it is about, such as a folder, on the lines after it.
 export function reasonText(message) { const [why, ...rest] = String(message).split('\n'); return [ct(why), ...rest].join('\n'); }
 // Names in running text: 「、」 in Chinese, a comma in English (ct('、') reads " and ", which suits

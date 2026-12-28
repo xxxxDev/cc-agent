@@ -12,7 +12,7 @@
   <div ref="scroller" class="split-scroll" :inert="locked" @scroll.passive="onScroll"><div ref="content">
    <p v-if="failed" class="split-failed" role="alert">{{failed}}</p>
    <template v-if="detail">
-    <f7-block v-if="cellError||operationError" class="split-alert" role="alert">{{operationError||cellError}}</f7-block>
+    <f7-block v-if="cellError||operationError" class="split-alert" role="alert">{{ct(operationError||cellError)}}</f7-block>
     <f7-block v-if="detail.lastError" class="split-last-error">{{detail.lastError}}<f7-button @click="reconnect">{{ct('重新連線')}}</f7-button></f7-block>
     <f7-block v-for="permission in detail.permissions||[]" :key="permission.request_id" class="split-permission"><p>{{permission.description}}</p><pre>{{permission.input_preview}}</pre><f7-button @click="action('permission',{request_id:permission.request_id,generation:permission.generation,behavior:'allow'})">{{ct('允許這一次')}}</f7-button><f7-button @click="action('permission',{request_id:permission.request_id,generation:permission.generation,behavior:'deny'})">{{ct('拒絕')}}</f7-button></f7-block>
     <MessageList @jump-missing="jumpTo" replyable :peer-targets="detail.peerLink?.targets||[]" :messages="detail.messages" :waiting-now="detail.waitingNow||[]" :conversation-id="conversationId" :has-older="detail.hasOlder" :older-busy="olderBusy"

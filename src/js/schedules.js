@@ -11,6 +11,10 @@ export const scheduleFocus = ref(null);
 // 'weekdays' is the sheet's own preset for weekly on Monday to Friday; the server
 // only ever sees it as weekly.
 export const FREQUENCY_TYPES = ['daily', 'weekdays', 'weekly', 'monthly', 'interval', 'dates'];
+// Why a run went as it did: by its code, or, for one kept before there were codes or with one
+// this page does not know, in the words kept with it.
+const RUN_REASONS = {'not-allowed': '這個排程沒有經過管理員核准就開始，現在超出了角色或 Agent 範圍允許的。要繼續的話，請管理員在排程頁把它關掉再打開。'};
+export const runReason = (run) => (Object.hasOwn(RUN_REASONS, run?.code || '') ? RUN_REASONS[run.code] : run?.detail || '');
 // Set dates: each runs once; the server takes up to this many.
 export const MAX_DATES = 24;
 // Monday first, as a week is read here; 0 is Sunday, as the server stores it.
