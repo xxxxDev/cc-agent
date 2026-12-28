@@ -6,7 +6,7 @@ This is the full tour. The [README](../README.md) is the short version.
 
 ## Agents
 
-- **Create an agent.** Give it a name, what it is for, what it should remember long-term, a model and an effort level, and a working folder. Only an admin creates agents, for themselves or for another account.
+- **Create an agent.** Give it a name, what it is for, what it should remember long-term, a model and an effort level, and a working folder. Only an admin creates agents, for themselves or for another account. The Claude models offered are the ones Claude Code's own `/model` menu lists for the signed-in account; a built-in list stands in when that cannot be read.
 - **Agent Profile.** Every agent has a profile: what it is for, its boundaries and its current state. The agent keeps it up to date itself, and you see each change as a card in the chat. Its long-term memory sits beside it.
 - **Called by your name.** Your messages carry the display name you set in Settings, and agents call you by it in their replies, to-dos, memory and notes rather than "owner". A new display name applies from your next message, and the wording of the instructions from an agent's next start.
 - **Memory by section.** An agent can update one `##` section of its long-term memory and leave the rest as it is.
