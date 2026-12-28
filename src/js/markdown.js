@@ -3,7 +3,8 @@ import MarkdownIt from 'markdown-it';
 // Chinese, Japanese and Korean text has no spaces around bold. CommonMark takes a ** between a
 // punctuation mark and a letter for an opening or closing one only by the space beside it, so
 // `**注意：**文字` or `共**5%**左右` kept its asterisks. Next to such a character the rule for
-// letters holds instead; text with none of them reads as before, and so does `_`.
+// letters holds instead; text with none of them reads as before, and so do `_` and a single `*`,
+// which is as often a wildcard or a times sign (`以*.js、*.ts 為例`).
 const CJK = /[\p{Script=Han}\p{Script=Bopomofo}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff00-\uffef]/u;
 function cjkEmphasis(md) {
   const {isWhiteSpace, isPunctChar, isMdAsciiPunct} = md.utils;
@@ -14,7 +15,7 @@ function cjkEmphasis(md) {
   md.inline.State = class extends md.inline.State {
     scanDelims(start, canSplitWord) {
       const run = super.scanDelims(start, canSplitWord);
-      if (this.src[start] !== '*') return run;
+      if (this.src[start] !== '*' || run.length < 2) return run;
       const before = [...this.src.slice(Math.max(0, start - 2), start)].pop() || ' ';
       const after = [...this.src.slice(start + run.length, start + run.length + 2)][0] || ' ';
       if (!CJK.test(before) && !CJK.test(after)) return run;
