@@ -25,8 +25,10 @@ import {startTouchHighlightRelease} from './js/touchHighlightRelease.js';
 
 Framework7.use(Framework7Vue);
 import safeDialogs from './js/safeDialog.js';
+import dialogLanguage from './js/dialogLanguage.js';
 import { tipDirective } from './js/hoverTip.js';
 Framework7.use(safeDialogs);
+Framework7.use(dialogLanguage);
 
 const app = createApp(App);
 app.use(createPinia());

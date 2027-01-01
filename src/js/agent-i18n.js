@@ -524,7 +524,7 @@ const english = {
 "下次啟動時套用。":"Applies when it next starts.",
 "等 agent 閒下來會自動重新啟動；要立即套用，請按上方的「重啟」。":"It starts again by itself once the agent is idle; to apply it now, press Restart above.",
 "還沒套用，按上方的「重啟」才會生效。":"Not applied yet: press Restart above.",
-"好":"OK",
+"好":"OK","密碼":"Password",
 "重新啟動":"Restart",
 "已重新啟動":"restarted",
 "子代理模型與 Effort":"Subagent model and effort",
