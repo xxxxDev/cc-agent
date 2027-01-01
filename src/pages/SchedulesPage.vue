@@ -266,7 +266,7 @@ const workspace = inject('workspace', null);
 const zh = computed(() => lang.value === 'zh-TW');
 const freq = (f) => frequencyText(f, zh.value);
 const toast = (text) => f7.toast.create({ text, closeTimeout: 1800 }).open();
-const alertError = (e) => f7.dialog.alert(e?.message || String(e));
+const alertError = (e) => f7.dialog.alert(ct(e?.message || String(e)));
 const OUTCOMES = { sent: '已送給 Agent', notified: '已推播', nothing: '沒有新結果', skipped: '已跳過', failed: '失敗' };
 const outcomeText = (o) => ct(OUTCOMES[o] || o || '');
 // A message to the agent, a background script, or one of the owner's built-in

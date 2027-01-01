@@ -273,8 +273,9 @@ async function sendRecorded(gid,text,picks,quote,key,edit,clearSent){
   if(id.value===gid)toBottom();
   return true;
  }catch(e){
-  // Refused (4xx): not stored, so nothing to retry under this id. No answer, or a 5xx: not known.
-  const known=Number.isInteger(e.status)&&e.status>=400&&e.status<500;
+  // Refused (4xx, or a stored file the service could not read): not stored, so nothing to retry
+  // under this id. No answer, or another 5xx: not known.
+  const known=(Number.isInteger(e.status)&&e.status>=400&&e.status<500)||e.code==='STORE_UNREAD';
   if(known){dropUnsent(key);f7.dialog.alert(ct(e.message),ct('傳送失敗'));return false;}
   unknownSend(gid,text,picks,quote,key,edit,clearSent,e);
   return false;

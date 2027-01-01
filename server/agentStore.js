@@ -55,16 +55,72 @@ function writeJson(file, value) {
  fs.renameSync(tmp, file);
  written.set(file, text);
 }
-// Owners whose file is there and could not be read at this start: their agents are not deleted, only unknown.
-const unreadOwners = new Set();
+// A stored file at this start: not there (nothing was ever written: a first write may make it),
+// read, or there and not usable: it could not be read, is not JSON, or does not hold what is
+// kept in it (holds: true, or false, or why not in a few words). One not usable is never written
+// over: what it holds may be whole, and a write from the empty state in memory would replace it.
+// Why is one of a few fixed kinds, with the system's code for a read that failed and, where the
+// parser ends its message with it, the number of the character at which the text stops being
+// JSON: the rest of that message can quote the text, and nothing of a stored file belongs in a
+// log or an answer.
+function stored(file, holds) {
+ let text;
+ try { text = fs.readFileSync(file, 'utf8'); } catch (e) { return ['ENOENT', 'ENOTDIR'].includes(e.code) ? {missing: true} : {problem: /^[A-Z][A-Z0-9_]{1,30}$/.test(e.code) ? e.code : 'not readable'}; }
+ let value;
+ try { value = JSON.parse(text); } catch (e) { const at = / at position (\d{1,12})(?: \(line \d+ column \d+\))?$/.exec(String(e?.message)); return {problem: 'not JSON' + (at ? ', from character ' + at[1] : '')}; }
+ const ok = holds(value);
+ return ok === true ? {value} : {problem: typeof ok === 'string' ? ok : 'not what is kept there'};
+}
+const plain = v => !!v && typeof v === 'object' && !Array.isArray(v);
+// Owners whose file is there and could not be used at this start, with why: their agents are not
+// deleted, only unknown, and nothing is added to or written for such an account until the
+// service starts with a file it can read (ownerStored, save). Each conversation in an account's
+// file names that account as its owner, as every one written here does: with one that names none,
+// or another account, the whole file is such a file, and none of it is taken into memory. Which
+// account such a conversation belongs to is not guessed: listed and written by the owner it names,
+// it would show under an account it was not stored for, and the next write of the account it was
+// stored for would leave it out.
+const unreadOwners = new Map();
+// An account's file is written only by a start that read it, or that first made it where there
+// was none. One that is there and was not read at this start holds what memory does not, and a
+// write from memory would replace it: its folder is listed under another spelling of the account
+// (a disk that does not tell upper case from lower opens users/abc for the account ABC), or is
+// reached through a link, or was put there since. Which account is which is told by its id
+// alone: nothing here makes two accounts one, and on a disk that keeps two spellings apart they
+// are two folders, neither holding the other back.
+// ownersRead: read at this start under this very name, or first written since.
+// ownersHeld: found with a file this start did not read, and held from then until the service
+// starts again, whatever becomes of the folder meanwhile.
+const ownersRead = new Set(), ownersHeld = new Set();
+// Whether what is kept for this account is not to be written, and its agents are not known: its
+// file could not be used at this start, or is there and was not read at this start. A look that
+// fails does not show that no file is there. Asked before anything of the account is changed,
+// before each write, and before its schedules and group messages are judged.
+function ownerUnread(owner) {
+ if (unreadOwners.has(owner) || ownersHeld.has(owner)) return true;
+ if (ownersRead.has(owner) || typeof owner !== 'string' || !owner) return false;
+ try { fs.statSync(ownerFile(owner)); } catch (e) { if (['ENOENT', 'ENOTDIR'].includes(e.code)) return false; }
+ ownersHeld.add(owner);
+ console.error(`conversations of ${owner} are in a file this start did not read (its folder is listed under another name, or was put there since): its agents are not known, and nothing is written for it until the service starts with a file it can read`);
+ return true;
+}
+// While any account is in either state, an agent that is not in memory is not known to be deleted.
+const ownersUnknown = () => unreadOwners.size > 0 || ownersHeld.size > 0;
+// The same for the settings file everyone shares: why it could not be used, or null.
+let settingsUnread = null;
 function load() {
  const conversations = [];
  let agentSettings = {};
- try { if (fs.existsSync(settingsFile)) agentSettings = JSON.parse(fs.readFileSync(settingsFile, 'utf8')); } catch {}
- if (fs.existsSync(usersRoot)) {
-  for (const owner of fs.readdirSync(usersRoot)) {
-   try { conversations.push(...(JSON.parse(fs.readFileSync(ownerFile(owner), 'utf8')).conversations || [])); } catch (e) { if (!['ENOENT', 'ENOTDIR'].includes(e.code)) { unreadOwners.add(owner); console.error(`conversations of ${owner} could not be read (${e.message}): its agents are not known, and nothing of them is removed`); } }
-  }
+ const kept = stored(settingsFile, plain);
+ if (kept.value) agentSettings = kept.value;
+ else if (kept.problem) { settingsUnread = kept.problem; console.error(`${settingsFile} could not be read (${kept.problem}): the settings are at their defaults with every switch that opens something off, and none is written until the service starts with a file it can read`); }
+ let owners = [];
+ // A folder that is there and cannot be listed stops the start, as before: no account is known.
+ try { owners = fs.readdirSync(usersRoot); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+ for (const owner of owners) {
+  const mine = stored(ownerFile(owner), v => plain(v) && Array.isArray(v.conversations) && v.conversations.every(c => plain(c) && typeof c.id === 'string') && (v.conversations.every(c => c.owner === owner) || 'a conversation in it is not said to be this account\'s'));
+  if (mine.value) { conversations.push(...mine.value.conversations); ownersRead.add(owner); }
+  else if (mine.problem) { unreadOwners.set(owner, mine.problem); console.error(`conversations of ${owner} could not be read (${mine.problem}): its agents are not known, nothing of them is removed, and its file is not written until the service starts with one it can read`); }
  }
  return {conversations, agentSettings};
 }
@@ -74,10 +130,24 @@ const reports = require('./accessReports').create(stateRoot);
 const diagnostics = require('./diagnosticReports').create(stateRoot);
 const scheduleStore = require('./schedules').create(stateRoot);
 const groupStore = require('./groups').create(stateRoot);
+// Each account a schedule or a group is kept for is asked about now, so it is held, or not, by
+// what the disk held at this start and not by what it holds at some later look.
+try { for (const x of [...scheduleStore.list(), ...groupStore.list()]) ownerUnread(x.owner); } catch {}
 // Built-in checks the owner lists by hand; their commands pass launcherProblem's rule.
 const scheduleChecks = require('./scheduleChecks').create(stateRoot,{problemOf:exe=>launcherProblem(exe),argumentProblemOf:arg=>checkArgumentProblem(arg)});
 // save(conversation) or save(ownerId) writes just that person's file; save() with
 // nothing writes every owner, which only the settings sweep needs.
+// An account whose file could not be used at this start is refused before anything of it is
+// changed in memory (ownerStored), and again here, so no path writes over its file.
+const unreadError = message => Object.assign(new Error(message), {status: 503, code: 'STORE_UNREAD'});
+function ownerStored(owner) {
+ if (ownerUnread(owner)) throw unreadError('這個帳號的對話紀錄檔在服務啟動時讀不到，為了不蓋掉原有的對話，現在不能新增或變更。請管理員檢查檔案後重新啟動服務。');
+}
+// Refused as an account's change is, where the agent asked for may be in a file that could not be read.
+function unreadStored() { throw unreadError('有帳號的對話紀錄檔在服務啟動時讀不到，這個 Agent 目前無法確認是否存在，現在不能送出或執行。請管理員檢查檔案後重新啟動服務。'); }
+function settingsStored() {
+ if (settingsUnread) throw unreadError('設定檔在服務啟動時讀不到，為了不蓋掉原有的設定，現在不能變更設定。請管理員檢查檔案後重新啟動服務。');
+}
 function save(target) {
  const dirty = new Set();
  if (typeof target === 'string') dirty.add(target);
@@ -85,7 +155,10 @@ function save(target) {
  else { for (const c of state.conversations) dirty.add(c.owner); groupStore.save(); }
  for (const owner of dirty) {
   if (!owner) continue;
+  // Named: refused. In a save of everyone: left out, and the others are written.
+  if (ownerUnread(owner)) { if (target) ownerStored(owner); continue; }
   writeJson(ownerFile(owner), {conversations: state.conversations.filter(c => c.owner === owner)});
+  ownersRead.add(owner);
  }
 }
 // The scope intake's saves, coalesced: one write an owner a second at most; on exit what is
@@ -97,7 +170,7 @@ function saveSoon(c){
  savesSoon.set(c.owner,t);
 }
 process.on('exit',()=>{for(const [owner,t] of savesSoon){clearTimeout(t);try{save(owner);}catch{}}savesSoon.clear();});
-function saveSettings() { writeJson(settingsFile, state.agentSettings || {}); }
+function saveSettings() { settingsStored(); writeJson(settingsFile, state.agentSettings || {}); }
 // An agent stored on a model Claude Code has moved past is moved to its successor
 // once, at start, so its stored profile says what it runs (agentProfile.successorFor; Opus 5
 // to Opus 5.6, or what the account, and the role of a member who made it, has of the same
@@ -364,6 +437,7 @@ function liveSession(id){
 function create(owner,{title,description='',memory='',model,effort,mode='claude',threshold,resumeSessionId='',access,...rest}={},callerRole,own=null) {
  // An owner id becomes a directory name (users/<owner>/): nothing that could climb out.
  if(typeof owner!=='string'||!/^[A-Za-z0-9_-]{1,64}$/.test(owner))throw error('Invalid owner',400);
+ ownerStored(owner);
  // Agents start with native claude only: a launch command is refused, never ignored.
  if(Object.hasOwn(rest,'launchCommand'))throw error('Agents start with native claude; launchCommand is not supported',400);
  // An admin's agent starts on the newest Opus at medium, a member's on Sonnet at high.
@@ -421,6 +495,7 @@ const templateView=({filesDir,...t})=>({...t,agents:madeFrom(t).length});
 const beyondScope=access=>!!(access.full||access.unsandboxed?.length);
 const templateList=()=>templates().map(templateView);
 function saveTemplate(id,input={}){
+ settingsStored();
  const all=templates(),now=id==='new'?null:templateFor(id);
  // A form opened before another admin's save would put back what that one took away.
  if(now&&input.version!==now.version)throw error('這個範本剛剛被改過，請關閉後重新打開再改。',409);
@@ -446,7 +521,7 @@ function saveTemplate(id,input={}){
  templateFiles.clear(t.id,files.dir);
  return templateView(t);
 }
-function setTemplates(list){const before=state.agentSettings;state.agentSettings={...before,agentTemplates:list};try{saveSettings();}catch(e){state.agentSettings=before;throw e;}}
+function setTemplates(list){settingsStored();const before=state.agentSettings;state.agentSettings={...before,agentTemplates:list};try{saveSettings();}catch(e){state.agentSettings=before;throw e;}}
 function deleteTemplate(id){const t=templateFor(id);setTemplates(templates().filter(x=>x.id!==t.id));templateFiles.clear(t.id);return templateView(t);}
 // The templates an account may make an agent from now: every one for an admin; for a member
 // the ones open to their role, each with the agent they have from it.
@@ -490,7 +565,7 @@ function provisionNewAccount(owner){
 const lastTalk=c=>c.messages?.at(-1)?.at||c.createdAt||'';
 const byLastTalk=(a,b)=>lastTalk(b).localeCompare(lastTalk(a));
 function autoSort(owner){return state.agentSettings?.listAutoSort?.[owner]===true;}
-function freezeOrder(owner,mine){mine.sort(byLastTalk).forEach((c,index)=>{c.listOrder=index;});save(owner);}
+function freezeOrder(owner,mine){if(!mine.length)return;mine.sort(byLastTalk).forEach((c,index)=>{c.listOrder=index;});save(owner);}
 function list(owner){
  const mine=state.conversations.filter(c=>c.owner===owner&&!c.archived);
  if(autoSort(owner))mine.sort(byLastTalk);
@@ -544,6 +619,9 @@ const agentAvatarsOn=()=>state.agentSettings?.agentAvatars===true;
 function listPreferences(owner){return {groupsTab:groupsTabOn(),adminTab:adminTabOn(),agentAvatars:agentAvatarsOn(),uploadMaxBytes:uploadMaxBytes(),autoSort:autoSort(owner),groups:listGroups(owner),pins:listPins(owner),navOrder:navOrder(),phoneNavOrder:phoneNavOrder(),phoneNavCount:phoneNavCount(),navHidden:navHidden()};}
 function setListPreferences(owner,{autoSort:on,groups,pins}={}){
  if(on===undefined&&groups===undefined&&pins===undefined)throw error('沒有要更新的設定');
+ // Refused whole before anything is changed: the pins and groups kept are checked against the
+ // account's agents, which are not known while its file could not be read.
+ settingsStored();ownerStored(owner);
  if(on!==undefined&&typeof on!=='boolean')throw error('自動排序設定必須是開或關');
  let pinned;
  if(pins!==undefined){
@@ -584,6 +662,7 @@ function setListPreferences(owner,{autoSort:on,groups,pins}={}){
 // so its order and its group change in one save. Checked in full before anything
 // is written.
 function reorder(owner,ids,groups){
+ ownerStored(owner);
  const current=list(owner),allowed=new Set(current.map(c=>c.id));
  if(!Array.isArray(ids)||ids.some(id=>typeof id!=='string')||new Set(ids).size!==ids.length)throw error('排序清單格式不正確');
  if(ids.length!==allowed.size||ids.some(id=>!allowed.has(id)))throw error('對話清單已變更，請重新整理後再排序',409);
@@ -1873,7 +1952,7 @@ function runCommandAgent(c,g,m){
  // since. One that cannot be saved is taken out again, and is said at a later message.
  commandCopies.moved(told=>{const n=c.messages.length;try{ends(told);}catch(e){c.messages.length=n;throw e;}},id=>id===c.id);
  // No chat but that agent's is told; when it is deleted, or not known, the log is.
- commandCopies.moved(told=>console.error('command agent notice for no agent there is:',JSON.stringify(told)),id=>!id||!unreadOwners.size&&!state.conversations.some(o=>o.id===id&&!gone(o)));
+ commandCopies.moved(told=>console.error('command agent notice for no agent there is:',JSON.stringify(told)),id=>!id||!ownersUnknown()&&!state.conversations.some(o=>o.id===id&&!gone(o)));
  if(copy.problem){console.error(`command agent ${c.id} not run: ${copy.problem.kind} ${copy.problem.detail||copy.problem.at}`);return told({ok:false,...(copy.problem.kind==='moved'?{why:'refused'}:{why:'folders',detail:problemText(volumeProblem(copy.problem),zh)}),info:{}});}
  // The run is told as it went. Its folder is ended once nothing of the run writes in it any more; then it is
  // said, once, where it is kept, when the program left something in it or something of the run would not end,
@@ -3118,6 +3197,8 @@ function sendToGroup(owner,id,text,key,mentionIds,replyTo){
  if(typeof text!=='string'||!text.trim()||text.length>16000)throw error('請輸入 1–16000 字的訊息');
  if(typeof key!=='string'||!/^[a-zA-Z0-9-]{8,80}$/.test(key))throw error('Missing request ID');
  const existing=x.messages.find(m=>m.requestId===key);if(existing)return groupMessageView(existing);
+ // Its members are not known while the account's file could not be read: no new message waits for them.
+ ownerStored(owner);
  // Only the names the message opens with are who it is for: "@A go and ask @B" goes
  // to A alone. Every member named anywhere, picked
  // from the menu or written in full, is shown as a tag.
@@ -3128,6 +3209,9 @@ function sendToGroup(owner,id,text,key,mentionIds,replyTo){
  const picked=mentionsFor(owner,pickIds(read),said).filter(m=>x.members.includes(m.id)).map(m=>m.id);
  const leading=groupLeading(x,said,read),all=[...new Set([...leading,...picked,...groupNamed(x,said)])];
  const named=leading,targets=named.length?named:[x.lead];
+ // One it is for is not in memory while an account's file could not be read: it would wait with
+ // no word, not known to be out of the group.
+ if(ownersUnknown()&&targets.some(t=>!state.conversations.some(o=>o.id===t)))unreadStored();
  // A reply to an earlier message of this group: kept only
  // when it names one shown there; an unknown one is dropped, not refused, as in an agent's chat.
  const quoted=typeof replyTo==='string'?x.messages.find(y=>y.id===replyTo&&y.role!=='system'):null;
@@ -3149,10 +3233,16 @@ function groupReplyFor(x,m,c){
 // given up after the wait.
 function deliverGroups(now=Date.now()){
  let changed=false;
- for(const x of groupStore.list())for(const m of x.messages){
+ // A group whose account's file could not be read at this start: its agents are not known, so
+ // who is still a member is not either. Each delivery stays as it is, waiting or started, with
+ // its time, nothing is sent or started for it, and it is judged by the rules below once the
+ // service starts with a file it can read. The same for one member that is not in memory while
+ // any account's file could not be read: its conversation may be in that file.
+ for(const x of groupStore.list())if(!ownerUnread(x.owner))for(const m of x.messages){
   if(m.role!=='user'||!m.deliveries||!ownerIsActiveAdmin(x.owner))continue;
   for(const [id,d] of Object.entries(m.deliveries)){
    if(!['waiting','launched'].includes(d.status))continue;
+   if(ownersUnknown()&&!state.conversations.some(o=>o.id===id))continue;
    const c=state.conversations.find(c=>c.id===id&&c.owner===x.owner&&!c.archived);
    const fail=reason=>{d.status='failed';d.reason=reason;groupStore.addMessage(x,{role:'system',text:(c?.title||'成員')+' 沒有收到這則訊息：'+reason});changed=true;};
    if(!c||!x.members.includes(id)){fail('已不在群組');continue;}
@@ -4276,10 +4366,12 @@ const DAY=86400000;
 // or null to keep it (the default, as before). An admin's setting for every agent; one with
 // anything to do, doing or blocked is kept.
 const CHECKLIST_RETENTION_CHOICES=[1,3,7,14,30];
-// Shell tabs on the terminal page: on unless an admin switched them off (setPreferences).
-function shellTabsOn(){return state.agentSettings?.shellTabs!==false;}
-// The direct link (WebRTC data channel beside /live, directLink.js): on unless an admin turned it off.
-function directLinkOn(){return state.agentSettings?.directLink!==false;}
+// Shell tabs on the terminal page: on unless an admin switched them off (setPreferences). While the
+// settings could not be read, off: an admin may have switched them off there.
+function shellTabsOn(){return !settingsUnread&&state.agentSettings?.shellTabs!==false;}
+// The direct link (WebRTC data channel beside /live, directLink.js): on unless an admin turned it off,
+// and off while the settings could not be read.
+function directLinkOn(){return !settingsUnread&&state.agentSettings?.directLink!==false;}
 // The largest file the page may send (an admin's setting), one of attachments.UPLOAD_CHOICES_MB.
 function uploadMaxMb(){const v=state.agentSettings?.uploadMaxMb;return attachments.UPLOAD_CHOICES_MB.includes(v)?v:attachments.UPLOAD_DEFAULT_MB;}
 function uploadMaxBytes(){return uploadMaxMb()*1024*1024;}
@@ -4447,7 +4539,10 @@ function sweepRetention({now=Date.now()}={}){
 
  // Both orphan sweeps below decide by absence, so they must never run against a
  // state that failed to load: an empty list would read as "everything is orphaned".
- if(!state.conversations.length||unreadOwners.size)return {conversations:removed.length,attachments:0,workspaces:0,checklists:finishedLists};
+ // Every account folder there now is asked about first: one put back since the start, that
+ // nothing has asked about yet, holds agents that are not in memory either.
+ try{for(const owner of fs.readdirSync(usersRoot))ownerUnread(owner);}catch{}
+ if(!state.conversations.length||ownersUnknown())return {conversations:removed.length,attachments:0,workspaces:0,checklists:finishedLists};
 
  // Workspaces whose conversation is gone: a conversation removed from the records
  // by any other path leaves its workspace and Claude transcripts behind, and
@@ -5320,6 +5415,8 @@ async function savePreferences(owner,input){
 function setPreferences(owner,{groupsTab,adminTab,agentAvatars,shellTabs,compactThreshold,handoff,subagents,autoCompact,terminalSwitch,openView,terminalTheme,transcriptSwitch,archiveRetentionDays:retention,checklistRetentionDays:listRetention,uploadMaxMb:uploadMb,wrapUp,navOrder:nav,phoneNavOrder:phoneNav,phoneNavCount:phoneCount,navHidden:hidden,directLink,activity,commandAgent:command,...rest}={},found){let shellTabsWarning='';
  // Unsupported settings are refused, never ignored.
  if(Object.keys(rest).length)throw error('不支援的設定：'+Object.keys(rest).join(', '));
+ // Nothing is changed, in memory or on disk, while the settings kept could not be read.
+ settingsStored();
  if(groupsTab===undefined&&adminTab===undefined&&agentAvatars===undefined&&shellTabs===undefined&&directLink===undefined&&activity===undefined&&command===undefined&&hidden===undefined&&listRetention===undefined&&uploadMb===undefined&&nav===undefined&&phoneNav===undefined&&phoneCount===undefined&&compactThreshold===undefined&&handoff===undefined&&subagents===undefined&&autoCompact===undefined&&terminalSwitch===undefined&&openView===undefined&&terminalTheme===undefined&&transcriptSwitch===undefined&&retention===undefined&&wrapUp===undefined)throw error('沒有要更新的設定');
  // Every field is checked before any is saved: a request refused over one field leaves
  // all the others as they were, in memory and on disk.
@@ -5632,7 +5729,7 @@ function clearFullAccessFor(owner){
  // Not written: memory keeps the narrower scope (the safer side) and the file is written
  // again every minute until it takes, so a restart cannot bring the full access back from
  // the file. Reported as not finished.
- try{save(owner);}catch(e){console.error('demotion: conversations not written: '+e.message);saveAgain(owner);if(!failed.some(f=>f.id==='*'))failed.push({id:'*',title:'conversations file not written'});}
+ try{save(owner);}catch(e){console.error('demotion: conversations not written: '+e.message);if(e.code!=='STORE_UNREAD')saveAgain(owner);if(!failed.some(f=>f.id==='*'))failed.push({id:'*',title:'conversations file not written'});}
  for(const c of relaunch){try{launch(c);}catch(e){console.error(`relaunch after a demotion failed for ${c.id}: ${e.message}`);}}
  return {cleared,failed};
 }
@@ -6424,7 +6521,8 @@ const stillStarts=(c,x)=>!startedAlone(x)||!!x.pendingRun?.manual||fullAccess(c)
 const NOT_ALLOWED='not-allowed',NOT_ALLOWED_TEXT='這個排程沒有經過管理員核准就開始，現在超出了角色或 Agent 範圍允許的。要繼續的話，請管理員在排程頁把它關掉再打開。';
 // The schedules, as the page shows them: an admin sees every agent's, a member
 // only their own, and only an admin changes them (members do not manage their own).
-function scheduleView(x,admin=false){const c=state.conversations.find(c=>c.id===x.conversationId);return {id:x.id,conversationId:x.conversationId,agentTitle:c?.title||x.agentTitle||'',agentArchived:!c||!!c.archived,agentPaused:!!c?.pausedByOwner,owner:x.owner,name:x.name,prompt:x.prompt,reason:x.reason||'',proposedBy:x.proposedBy,status:x.status,whenPaused:x.whenPaused,frequency:x.frequency,createdAt:x.createdAt,nextAt:x.nextAt,lastRun:x.lastRun||null,runs:x.runs||[],failures:x.failures||0,waiting:!!x.pendingRun,...(x.script?{kind:'script',onResult:x.onResult,script:{interpreter:x.script.interpreter,source:x.script.source,hash:x.script.hash,domains:x.script.domains,timeoutSeconds:x.script.timeoutSeconds},running:!!x.pendingRun?.scriptRunning}:x.check?{kind:'check',onResult:x.onResult,check:{id:x.check,name:scheduleChecks.get(x.check)?.name||x.check,missing:!scheduleChecks.get(x.check),changed:!!x.checkSig&&!!scheduleChecks.get(x.check)&&scheduleChecks.signature(x.check)!==x.checkSig,...(admin?{command:scheduleChecks.get(x.check)?.command||null}:{})},running:!!x.pendingRun?.scriptRunning}:x.feed?{kind:'feed',onResult:'agent',feed:{url:x.feed.url,title:x.feedTitle||''},running:!!x.pendingRun?.scriptRunning}:{kind:'agent'}),until:x.until||null,quiet:x.quiet||null};}
+const scheduleHeld=x=>ownerUnread(x.owner)||(ownersUnknown()&&!state.conversations.some(c=>c.id===x.conversationId));
+function scheduleView(x,admin=false){const c=state.conversations.find(c=>c.id===x.conversationId);return {id:x.id,conversationId:x.conversationId,agentTitle:c?.title||x.agentTitle||'',agentArchived:c?!!c.archived:!scheduleHeld(x),agentPaused:!!c?.pausedByOwner,owner:x.owner,name:x.name,prompt:x.prompt,reason:x.reason||'',proposedBy:x.proposedBy,status:x.status,whenPaused:x.whenPaused,frequency:x.frequency,createdAt:x.createdAt,nextAt:x.nextAt,lastRun:x.lastRun||null,runs:x.runs||[],failures:x.failures||0,waiting:!!x.pendingRun,...(x.script?{kind:'script',onResult:x.onResult,script:{interpreter:x.script.interpreter,source:x.script.source,hash:x.script.hash,domains:x.script.domains,timeoutSeconds:x.script.timeoutSeconds},running:!!x.pendingRun?.scriptRunning}:x.check?{kind:'check',onResult:x.onResult,check:{id:x.check,name:scheduleChecks.get(x.check)?.name||x.check,missing:!scheduleChecks.get(x.check),changed:!!x.checkSig&&!!scheduleChecks.get(x.check)&&scheduleChecks.signature(x.check)!==x.checkSig,...(admin?{command:scheduleChecks.get(x.check)?.command||null}:{})},running:!!x.pendingRun?.scriptRunning}:x.feed?{kind:'feed',onResult:'agent',feed:{url:x.feed.url,title:x.feedTitle||''},running:!!x.pendingRun?.scriptRunning}:{kind:'agent'}),until:x.until||null,quiet:x.quiet||null};}
 function schedulesFor(owner,role){
  // A member's: the schedule's owner and its agent's both theirs.
  const mine=scheduleStore.list().filter(x=>role==='admin'||(x.owner===owner&&state.conversations.find(c=>c.id===x.conversationId)?.owner===owner));
@@ -6493,6 +6591,8 @@ function deliverSchedule(x,c,at){
 // off, and it may start a stopped agent because the owner asked for it just now.
 function runScheduleNow(id,{ownerActive,now=Date.now()}={}){
  const x=scheduleFor(id);
+ // No run is set up for an agent that is not known while its account's file could not be read.
+ if(scheduleHeld(x))ownerStored(x.owner),unreadStored();
  if(x.status==='pending')throw error('待核准的排程要先核准',409);
  if(x.pendingRun)throw error('這個排程正在等待執行',409);
  scheduleRun(x,{pendingRun:{since:new Date(now).toISOString(),due:now,manual:true,version:RUN_VERSION}});
@@ -6530,6 +6630,12 @@ function runSchedules({now=Date.now(),ownerActive,only}={}){
  const at=new Date(now).toISOString();
  for(let x of scheduleStore.list()){
   if(only&&x.id!==only)continue;
+  // Its account's file could not be read at this start: its agent is not known, which is not the
+  // agent deleted. The schedule stays as it is, due or waiting, its times as they were, nothing
+  // of it runs, and the rules below judge it once the service starts with a file it can read.
+  // The same for one whose agent is not in memory while any account's file could not be read:
+  // its conversation may be in that file.
+  if(scheduleHeld(x))continue;
   // Past its last day: switched off, once, and a run still waiting for its agent (or for its
   // script) ends with it rather than being sent after that day. The
   // owner's own "run now" is theirs to wait for.
