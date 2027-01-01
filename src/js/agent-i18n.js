@@ -1229,6 +1229,7 @@ const english = {
 "只有 Claude Agent 可以中斷":"Only a Claude agent can be interrupted",
 "無法送出中斷，Claude 可能已離線，請重新連線":"Could not send the interrupt. Claude may be offline: reconnect",
 "CC Agent 還沒聽到這次連線開始，請稍後再執行指令。":"CC Agent has not heard yet that this session has begun. Run the command again in a moment.",
+"這次連線正在結束並重新啟動，請稍後再執行指令。":"This session is being ended and started again. Run the command again in a moment.",
 "Claude 正在處理，請等這一輪結束再執行指令。":"Claude is working. Wait for this turn to end before running a command.",
 // The conversation's file list.
 "檔案清單":"File list",

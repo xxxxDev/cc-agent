@@ -4339,8 +4339,17 @@ function confirmChannel(c){
  if(!screen.includes('WARNING: Loading development channels')||!screen.includes('Channels: server:executive')||!screen.includes('1. I am using this for local development'))throw error('目前不是本機開發 Channel 確認畫面，未送出任何按鍵。',409);
  execFileSync('tmux',['-L',tmuxSocket,'send-keys','-t',g.tmux,'Enter'],{timeout:2000});g.phase='starting';g.startedAt=Date.now();save(c);
 }
+// What is asked of a session before anything is typed into its terminal for the chat, by the compact
+// button as by a slash command, and before anything of it is changed: one that is being ended, its web
+// fetch and MCP servers taken back (takenBack), takes nothing; one that has them open was heard to start
+// (startHeard).
+function terminalOpen(c,g){
+ if(takenBack(c,g))throw error('這次連線正在結束並重新啟動，請稍後再執行指令。',409);
+ if(!startHeard(c,g))throw error('CC Agent 還沒聽到這次連線開始，請稍後再執行指令。',409);
+}
 function compact(c,args=''){
  const g=active(c);if(c.mode!=='claude'||g.phase!=='ready')throw error('請等待真實 Claude 就緒後再 compact。',409);
+ terminalOpen(c,g);
  g.manualCompact=true;g.compactSince=Date.now();g.compactPercent=null;g.phase='busy';save(c);
  execFileSync('tmux',['-L',tmuxSocket,'send-keys','-t',g.tmux,'-l','/compact'+(args?' '+args:'')],{timeout:2000});
  execFileSync('tmux',['-L',tmuxSocket,'send-keys','-t',g.tmux,'Enter'],{timeout:2000});
@@ -4363,7 +4372,7 @@ function runCommand(c,text){
  const g=active(c);
  const work=transcript.currentWork(stateRoot,c);
  if(!g.ready||g.phase!=='ready'||g.compacting||g.manualCompact)throw error('Claude 正在處理，請等這一輪結束再執行指令。',409);
- if(!startHeard(c,g))throw error('CC Agent 還沒聽到這次連線開始，請稍後再執行指令。',409);
+ terminalOpen(c,g);
  if(work.catching)throw catchingError();
  if(busyElsewhere(c,g,work))throw error('Claude 正在處理，請等這一輪結束再執行指令。',409);
  if(command.name==='compact')compact(c,command.args);
