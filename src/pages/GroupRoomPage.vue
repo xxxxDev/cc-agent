@@ -213,7 +213,8 @@ watch(()=>room.value?.messages?.length,()=>{if(atBottom)toBottom();});
 // - until: ten minutes from the first try, not moved on by a retry. Past it the record is dropped
 //   (read or written) and the same text is a new message.
 // - At most 20: the oldest goes first. Another account's are dropped as soon as this one is known,
-//   all of them on signing out. A refusal (4xx) or a confirmed send drops it.
+//   all of them on signing out. A confirmed send drops it, and so does a refusal of the first
+//   try under its id (4xx, or a file the service could not read); a refusal of a retry does not.
 // What the reader does is theirs: the alert offers to retry the same request or send a new
 // message; sending the same draft again is the retry. Nothing is sent by itself.
 const UNSENT_STORE=GROUP_UNSENT_STORE,UNSENT_MS=10*60_000,UNSENT_MAX=20;
@@ -263,8 +264,9 @@ async function sendAgainAsNew(gid,owner,text,picks,quote,print,edit,clearSent){
  keepUnsent([...unsentKept().filter(r=>!(r.owner===owner&&r.gid===gid&&r.print===print)),{owner,gid,print,key,until:Date.now()+UNSENT_MS}]);
  await sendRecorded(gid,text,picks,quote,key,edit,clearSent);
 }
-// One try of a recorded send, and what its answer means for the record.
-async function sendRecorded(gid,text,picks,quote,key,edit,clearSent){
+// One try of a recorded send, and what its answer means for the record. again: this id was sent
+// before and the result of that try is not known (a retry from the dialog, or the same draft sent again).
+async function sendRecorded(gid,text,picks,quote,key,edit,clearSent,again=false){
  sendingRooms.add(gid);
  try{
   await sendToGroup(gid,text,picks,quote?.id,key);
@@ -273,11 +275,14 @@ async function sendRecorded(gid,text,picks,quote,key,edit,clearSent){
   if(id.value===gid)toBottom();
   return true;
  }catch(e){
-  // Refused (4xx, or a stored file the service could not read): not stored, so nothing to retry
-  // under this id. No answer, or another 5xx: not known.
-  const known=(Number.isInteger(e.status)&&e.status>=400&&e.status<500)||e.code==='STORE_UNREAD';
-  if(known){dropUnsent(key);f7.dialog.alert(ct(e.message),ct('傳送失敗'));return false;}
-  unknownSend(gid,text,picks,quote,key,edit,clearSent,e);
+  // Refused (4xx, or a stored file the service could not read) on the first send under this id:
+  // not stored, so nothing to retry. No answer, or another 5xx: not known. A refusal of a retry
+  // says nothing of the earlier try, which may have been stored (a refusal can come before the id
+  // is looked up) or may still arrive: its record stays as it is, id and ten minutes, and the
+  // reader is told this try failed and the first result is still not known.
+  const unread=e.code==='STORE_UNREAD',refused=unread||(Number.isInteger(e.status)&&e.status>=400&&e.status<500);
+  if(refused&&!again){dropUnsent(key);f7.dialog.alert(ct(e.message),ct('傳送失敗'));return false;}
+  unknownSend(gid,text,picks,quote,key,edit,clearSent,e,unread?'unread':refused?'refused':'');
   return false;
  }finally{sendingRooms.delete(gid);}
 }
@@ -287,14 +292,16 @@ async function sendRecorded(gid,text,picks,quote,key,edit,clearSent){
 function expiredSend(){f7.dialog.alert(ct('這則訊息的保留時間（第一次送出起 10 分鐘）已過，無法確定是否已送出。草稿還在：請先看群裡有沒有這則，再決定要不要重新傳送。'),ct('傳送結果不明'));}
 // Not known whether it was stored: the reader chooses. Close keeps the record (the same draft sent
 // again is this retry); retry sends it now under the same id; another sends a new message.
-function unknownSend(gid,text,picks,quote,key,edit,clearSent,e){
+// retry: this try was a retry and it was refused, which the first line then says: 'unread' for the
+// file the service could not read (it stored nothing), 'refused' for any other refusal.
+function unknownSend(gid,text,picks,quote,key,edit,clearSent,e,retry=''){
  const owner=w.user.value?.id;
  f7.dialog.create({title:ct('傳送結果不明'),
-  text:ct('沒有收到伺服器的回應，這則訊息可能已經送出，也可能沒有。')+' '+ct(e.message)+' '+ct('重試原請求：從第一次送出起 10 分鐘內有效，伺服器比對這個群最近 1000 則，已收到就不會再存一則。另送新訊息：用新的請求送出，如果第一次其實已送出，群裡會有兩則。'),
+  text:ct(retry==='unread'?'這次重試被伺服器拒絕，沒有存入這則訊息。第一次送出的結果仍然不明：那一次可能已經送出，也可能晚一點才送達。':retry?'這次重試沒有成功。第一次送出的結果仍然不明：那一次可能已經送出，也可能晚一點才送達。':'沒有收到伺服器的回應，這則訊息可能已經送出，也可能沒有。')+' '+ct(e.message)+' '+ct('重試原請求：從第一次送出起 10 分鐘內有效，伺服器比對這個群最近 1000 則，已收到就不會再存一則。另送新訊息：用新的請求送出，如果第一次其實已送出，群裡會有兩則。'),
   verticalButtons:true,
   buttons:[
    {text:ct('關閉'),bold:false},
-   {text:ct('重試原請求'),onClick:()=>{if(w.user.value?.id!==owner)return;if(!unsentKept().some(r=>r.key===key))return expiredSend();sendRecorded(gid,text,picks,quote,key,edit,clearSent);}},
+   {text:ct('重試原請求'),onClick:()=>{if(w.user.value?.id!==owner)return;if(!unsentKept().some(r=>r.key===key))return expiredSend();sendRecorded(gid,text,picks,quote,key,edit,clearSent,true);}},
    {text:ct('另送新訊息（可能重複）'),onClick:async()=>{if(w.user.value?.id!==owner)return;const print=unsentKept().find(r=>r.key===key)?.print;if(!print)return expiredSend();await sendAgainAsNew(gid,owner,text,picks,quote,print,edit,clearSent);}},
   ]}).open();
 }
@@ -312,7 +319,7 @@ async function send(){
   else{const kept=drafts.get(gid);if(kept?.edit===edit){drafts.delete(gid);mention.forget(gid);}}
  };
  sendingRooms.add(gid);
- let key;
+ let key,again=false;
  try{
   // A terminal command for one member runs in its terminal, which then opens; a skill
   // or anything else goes to it as a message, as in its own chat.
@@ -323,12 +330,12 @@ async function send(){
   }
   const print=await fingerprint([owner,gid,text,picks.map(p=>[p.at,p.id,p.title]),quote?.id||null]);
   const kept=unsentKept().find(r=>r.owner===owner&&r.gid===gid&&r.print===print);
-  key=kept?.key||newGroupRequestId();
+  key=kept?.key||newGroupRequestId();again=!!kept;
   if(!kept)keepUnsent([...unsentKept(),{owner,gid,print,key,until:Date.now()+UNSENT_MS}]);
  }
  catch(e){f7.dialog.alert(ct(e.message),ct('傳送失敗'));return;}
  finally{sendingRooms.delete(gid);}
- if(key)await sendRecorded(gid,text,picks,quote,key,edit,clearSent);
+ if(key)await sendRecorded(gid,text,picks,quote,key,edit,clearSent,again);
 }
 const checklistSource=computed(()=>({lists:room.value?.checklists||[],change:body=>changeGroupChecklist(id.value,body)}));
 function newChecklist(){f7.dialog.prompt('',ct('新清單名稱'),title=>{title=String(title??'').trim();if(title)changeGroupChecklist(id.value,{title});},()=>{},'');}

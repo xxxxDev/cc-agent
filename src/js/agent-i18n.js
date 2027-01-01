@@ -1214,6 +1214,8 @@ const english = {
 "一則訊息最多點名 50 次。":"A message can name at most 50 recipients.",
 "傳送結果不明":"Not known whether it was sent",
 "沒有收到伺服器的回應，這則訊息可能已經送出，也可能沒有。":"No answer came from the server: this message may or may not have been sent.",
+"這次重試沒有成功。第一次送出的結果仍然不明：那一次可能已經送出，也可能晚一點才送達。":"This retry did not go through. The result of the first try is still not known: that try may have been sent, or may still arrive later.",
+"這次重試被伺服器拒絕，沒有存入這則訊息。第一次送出的結果仍然不明：那一次可能已經送出，也可能晚一點才送達。":"The server refused this retry, and it stored nothing. The result of the first try is still not known: that try may have been sent, or may still arrive later.",
 "重試原請求":"Retry the same request",
 "另送新訊息（可能重複）":"Send as a new message (may make two)",
 // 立即送出 on a message a busy agent has not read yet (agentStore sendNow).
