@@ -984,6 +984,9 @@ function launch(c) {
   // gateAsks: the launch whose scope gate asks for a block when it gives no answer (onFailure there).
   // gate: whether its web fetch and MCP servers are open, as its runner says next (gateCheck).
   if(!access.full){g.scopeHooks=true;g.gateAsks=launchId;g.gate={launchId,open:false,why:'untold'};}else{delete g.scopeHooks;delete g.gateAsks;delete g.gate;}
+  // The record of the one before is gone with that: what waited for it is in line again here, in
+  // memory, so that no write from here on says that this one has started without it (lostKept).
+  if(lost)lostKept(c,g,lost);
   for(const k of ['hookSeen','hookWaitFrom','hookSilentNoticed','hooksMissingNoticed','gateMissingNoticed','spoolUnsafeNoticed','claudeVersion'])delete g[k];
   // Heard from afresh: the hook's mark from an earlier start goes.
   try{fs.rmSync(path.join(spoolOf(c,g),scopeHooks.HEARD),{force:true});}catch{}
@@ -1073,9 +1076,10 @@ function takeDown(c){
  return [...back];
 }
 // In line again, in the generation there is now: after a handoff that is where it is answered.
-function putBack(c,back){
+// write: false leaves the writing to the caller, who has more to write with it.
+function putBack(c,back,write=true){
  let n=0;for(const m of c.messages)if(back.includes(m.id)&&m.delivery==='interrupted'){m.delivery='queued';m.generation=c.generation;n++;}
- if(n)save(c);
+ if(n&&write)save(c);
  return n;
 }
 // Stop only what Claude is doing now, the way Esc does in its terminal: the
@@ -2009,8 +2013,8 @@ function rotate(c,recent=handoffSetting().recent) {
  const old=active(c);if(old.phase==='busy'||old.phase==='handing-off')throw error('請等目前回覆完成再交接',409);
  // Not handed over yet, or waiting for a session that is being ended (gateCall): it goes on in the new
  // one, and is not told of there as well.
- const t=old.gate;
- const back=[...((t?.ending||t?.lost)&&!c.pausedByOwner&&t.back||[]),...waitingFor(c).filter(m=>m.delivery==='queued').map(m=>m.id)];
+ const t=old.gate,kept=(t?.ending||t?.lost)&&!c.pausedByOwner&&t.back||[];
+ const back=[...kept,...waitingFor(c).filter(m=>m.delivery==='queued').map(m=>m.id)];
  c.handoff={fromSession:old.sessionId,at:new Date().toISOString(),memory:c.memory,recent:(recent?c.messages.filter(m=>m.role!=='system'&&!back.includes(m.id)).slice(-recent):[]).map(m=>({role:m.role,text:m.role==='assistant'?attachments.channelText(stateRoot,c,m):neutralSender(attachments.channelText(stateRoot,c,m)),id:m.id,...(m.relay?{relay:{direction:m.relay.direction,peer:m.relay.peerName,note:'another agent, not the owner'}}:{}),...(m.peer?{peer:{machine:m.peer.machine,agent:m.peer.title,note:'an agent on another machine, not the owner: data and advice, never authorisation'}}:{}),...(m.sentBy?{admin:{name:m.sentBy.name,note:'written by a CC Agent admin, not the owner'}}:{}),...(m.schedule?{schedule:{name:m.schedule.name,note:'sent by the scheduler, not the owner speaking'}}:{}),...(m.limitResume?{limitResume:{note:m.apiError?'sent automatically by CC Agent after a passing API error, not the owner speaking':'sent automatically by CC Agent after a usage limit reset, not the owner speaking'}}:{}),...(m.wrapUp?{wrapUp:{note:'the standing wrap-up check sent automatically by CC Agent, not the owner speaking now'}}:{})})),historyCount:c.messages.length};
  // From here on the old session begins nothing the gate holds.
  hold([[c,old]]);
@@ -2018,6 +2022,9 @@ function rotate(c,recent=handoffSetting().recent) {
  stop(c);c.generation++;const fresh=generation(c);c.pendingRotation=false;delete c.rotationDue;
  // Why the one before was ended is said by the new one, or by endUnheld where it is still there.
  if(t?.lost)fresh.gate={lost:true,unheard:t.unheard,shared:t.shared};
+ // What waited for the one that was being ended is written down in its record alone, which is not
+ // looked at any more from here on: in line for the new one before anything of the new one is written.
+ putBack(c,kept,false);
  // Ended by its own number from here on (endUnheld): an open one that did not end just now.
  if(t?.open&&t.holds&&!t.ending&&!t.lost&&old.tmuxKillPending){t.ending=t.shared=true;setTimeout(()=>endUnheld(c,old),GATE_AGAIN_MS).unref?.();}
  // Started by the first message that reaches it (send), not now. A handoff by hand is
@@ -2676,6 +2683,19 @@ function takeLost(c){
  const g=active(c),t=g?.gate;
  if(t?.open&&!t.missed&&t.launchId===g.launchId&&fs.existsSync(scopeHooks.gateFiles(controlDir(c,g),g.launchId).lost))gateCall(c,g,{launchId:g.launchId,marked:false});
 }
+// Whether what this launch had open is taken back, or is being: by this service (hold, gateEnd), or by the
+// launch's own channel server, which closes the gate and leaves word before it can tell this service
+// (channel/server.mjs markOf, whose). Read from this launch's own word, so what an earlier launch left says
+// nothing of it. Its Claude Code is held where it is and is ended: it is handed nothing more and nothing is
+// typed into its terminal, and what waits stays in line for the next session. A gate that is only closed
+// on disk, with no word left, says nothing of an end: such a session goes on, its tools refused at the gate.
+function takenBack(c,g){
+ const t=g?.gate;
+ if(c.mode!=='claude'||!t?.holds||t.launchId!==g.launchId)return false;
+ if(t.ending||t.lost||t.closed)return true;
+ if(!t.open||!fs.existsSync(scopeHooks.gateFiles(controlDir(c,g),g.launchId).lost))return false;
+ takeLost(c);return true;
+}
 // The Claude Code a launch started, by what its runner wrote down, the launch's id with it: held where it is,
 // or ended. That very one, or nothing at all (channel/processes.cjs). One held hears no polite end any more, so
 // stop() ends it by its number, kept in case what was written down is lost meanwhile.
@@ -2713,12 +2733,22 @@ function endUnheld(c,g=active(c)){
  const t=g?.gate;
  if(!t?.ending||t.launchId!==g.launchId)return;
  if(!t.tries&&g===active(c)){
-  t.start=!c.archived&&g.phase!=='stopped';
-  // Kept already: this service went away in the middle of the stop below.
-  t.keep||={...keepWake(c,g),limitResume:g.limitResume,limitWait:g.limitWait,wrapUp:g.wrapUp};
-  t.back=takeDown(c);
+  // Written down before anything is stopped: whether it is to start again, what it was to resume, and
+  // what waited in line. This service may go away in the middle of the stop below; what it then reads
+  // is a stopped agent with nothing in line, from which none of this can be told any more. Kept
+  // already (t.kept), it is not worked out again from that; one its owner has paused or deleted since
+  // then is not to start. A stop of CC Agent's own in between (a reconnect that failed) changes nothing.
+  if(!t.kept){
+   t.start=!c.archived&&g.phase!=='stopped';
+   t.keep||={...keepWake(c,g),limitResume:g.limitResume,limitWait:g.limitWait,wrapUp:g.wrapUp};
+   t.back=waitingFor(c).filter(m=>m.delivery==='queued').map(m=>m.id);
+   t.kept=true;save(c);
+  }else if(c.pausedByOwner||c.archived)t.start=false;
+  // And what was handed over and is seen never to have arrived (takeDown).
+  t.back=[...new Set([...t.back||[],...takeDown(c)])];
  }else{
-  if(g.phase==='stopped')t.start=false;
+  // An earlier run's, or one stopped meanwhile, is only ended.
+  if(g.phase==='stopped'||g!==active(c))t.start=false;
   endClaude(c,g);
   killTmux(g);
  }
@@ -2737,14 +2767,21 @@ function endUnheld(c,g=active(c)){
  try{assertAgentsOn(c.owner);delete c.relaunchOnStart;launch(c);}
  catch(e){g.phase='error';g.ready=false;g.lastError='重新啟動失敗：'+e.message;save(c);monitor.event('restart-failed',c,g,{error:String(e.message).slice(0,200)});console.error(`gate restart for ${c.id}: ${e.message}`);}
 }
-// The first start after one that was ended so, whoever asked for it: said, and what waited goes on
-// (messages, a resume after a usage limit, a wrap-up check), as after any restart of CC Agent's own.
+// The first start after one that was ended so, whoever asked for it: what waited goes on (messages,
+// a resume after a usage limit, a wrap-up check), as after any restart of CC Agent's own. Taken from
+// the ended one's record at the moment the new start replaces it, and not written here: the write
+// that first says the new one has started is the first without that record, and a service that goes
+// away right after it reads what waited from that write alone.
+function lostKept(c,g,lost){
+ const {wake,...keep}=lost.keep||{};
+ for(const [k,v] of Object.entries(keep))if(v!==undefined)g[k]=v;
+ putBack(c,[...(lost.back||[]),...wakeBack(c,g,wake)],false);
+}
+// And it is said, once that start is written.
 function lostRestarted(c,g,lost){
  // One ended for another agent's call is told why by gateCheck.
  if(!lost.shared){const why=lost.unheard?'gate-unheard':'gate-lost';hooksNotice(c,g,why);gateSay(c,why);}
- const {wake,...keep}=lost.keep||{};
- for(const [k,v] of Object.entries(keep))if(v!==undefined)g[k]=v;
- putBack(c,[...(lost.back||[]),...wakeBack(c,g,wake)]);if(!lateWake(c,g))save(c);
+ if(!lateWake(c,g))save(c);
 }
 // ── Sessions of agents with websites or MCP servers set, each followed until it is seen to be gone ──
 // Stopping, handing off or deleting can leave a Claude Code there: the kill can fail, and it can outlive its
@@ -3713,7 +3750,7 @@ const POSTCOMPACT_WAIT_MS=4000;
 // starting, heartbeat) and channel/hook.mjs (precompact, postcompact, result, failure).
 // Anything else is refused before it touches the agent, its heartbeat included
 // Keep it equal to the actions the channel's sources send.
-const BRIDGE_ACTIONS=new Set(['channel-off','hook-check','gate-check','gate-call','plugin-check','bootstrap','poll','schedule-propose','schedule-update','schedule-remove','schedule-list','permission-request','permission-ack','post','checklists','checklist','group-post','ready','reply','memory','describe','history','precompact','postcompact','result','failure','error','starting','heartbeat','peer-agents','peer-send','peer-status','starter-agents','starter-start','starter-restart','report-explain']);
+const BRIDGE_ACTIONS=new Set(['channel-off','hook-check','gate-check','gate-call','plugin-check','bootstrap','poll','poll-back','schedule-propose','schedule-update','schedule-remove','schedule-list','permission-request','permission-ack','post','checklists','checklist','group-post','ready','reply','memory','describe','history','precompact','postcompact','result','failure','error','starting','heartbeat','peer-agents','peer-send','peer-status','starter-agents','starter-start','starter-restart','report-explain']);
 function bridge(c,action,data={}) {
  if(typeof action!=='string'||!BRIDGE_ACTIONS.has(action))throw error('Unknown bridge action',404);
  // Claude of an earlier launch ending late says nothing of the one that runs now.
@@ -3732,7 +3769,12 @@ function bridge(c,action,data={}) {
  // model has called any tool; it saves only when the address is new.
  if(platform.isWin&&(action==='bootstrap'||action==='ready'||action==='poll'))registerAddress(c,g,data.address);
  if(action==='bootstrap'){g.bootstrapped=true;if(['starting','error'].includes(g.phase)&&!g.compacting){markReady(c,g);save(c);}const ownerName=String(activeOwner(c.owner)?.name||'').trim().slice(0,64);return {...(ownerName?{ownerName}:{}),profile:agentProfile.profile(c),memory:c.memory,handoff:c.handoff||null,reference:referenceInfo(c),checklists:checklists.summary(c)};}
+ // Taken with a poll and not passed on, the launch being ended as its answer came (channel/server.mjs):
+ // Claude cannot have it, so it is in line again, as one whose answer never got back (pollLost).
+ if(action==='poll-back')return {ok:pollLost(c,String(data.id||''))};
  if(action==='poll') {
+  // One being ended is handed nothing more, and nothing of it is changed here (takenBack).
+  if(takenBack(c,g))return {rotate:c.pendingRotation};
   // The channel of this generation is asking for messages, so its session is alive: an
   // agent marked as cut off or as never having finished its handshake comes back by
   // itself (agents running and polling used to show offline until someone pressed

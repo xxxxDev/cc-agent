@@ -166,4 +166,12 @@ if(!channelLoaded(parentArgv())){
  await new Promise(()=>{});
 }
 await asked;
-while(!stopped){try{const r=await bridge(config,'poll',platform.isWin?{address:process.env.CLAUDE_CODE_MESSAGING_SOCKET}:{},{signal:noMore.signal});for(const verdict of r.permissions||[]){await mcp.notification({method:'notifications/claude/channel/permission',params:{request_id:verdict.request_id,behavior:verdict.behavior}});if(stopped)break;await bridge(config,'permission-ack',{request_id:verdict.request_id});}if(r.message)await mcp.notification({method:'notifications/claude/channel',params:{content:r.message.text,meta:{message_id:r.message.id,...senderMeta(r.message),...replyMeta(r.message)}}});}catch(e){if(!stopped)console.error(e.message);}await new Promise(r=>setTimeout(r,700));}
+// A launch that is being ended (markOf) asks for no more messages: what waits is for the next session. One
+// that a poll already on its way brought is not passed on to a Claude that is held and about to be ended;
+// CC Agent is told so and puts it back in line, since Claude cannot have it (agentStore.js pollLost). Not
+// told (it is away, or has ended this launch by now), the message stays as handed over and is not sent twice.
+async function giveBack(id){
+ for(let i=0;i<5;i++)try{await bridge(config,'poll-back',{id});return;}
+ catch(e){if(/^bridge \S+: 4\d\d/.test(String(e?.message)))return;await new Promise(ok=>setTimeout(ok,700));}
+}
+while(!stopped){if(!ending)try{const r=await bridge(config,'poll',platform.isWin?{address:process.env.CLAUDE_CODE_MESSAGING_SOCKET}:{},{signal:noMore.signal});for(const verdict of r.permissions||[]){if(ending)break;await mcp.notification({method:'notifications/claude/channel/permission',params:{request_id:verdict.request_id,behavior:verdict.behavior}});if(stopped)break;await bridge(config,'permission-ack',{request_id:verdict.request_id});}if(r.message&&ending)await giveBack(r.message.id);else if(r.message)await mcp.notification({method:'notifications/claude/channel',params:{content:r.message.text,meta:{message_id:r.message.id,...senderMeta(r.message),...replyMeta(r.message)}}});}catch(e){if(!stopped)console.error(e.message);}await new Promise(r=>setTimeout(r,700));}
