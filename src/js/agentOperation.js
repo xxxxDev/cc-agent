@@ -73,11 +73,16 @@ export function operationPercent(d, kind) {
 // the ready agent, with a warning it still carries as lastError, or throws.
 export async function settleOperation(id, kind, body, {current, update}) {
  const until=Date.now()+120000;
+ // A message already in line goes in the moment the session is ready, so the agent is busy before
+ // it is ever seen ready here, and the waking shield stayed over an agent at work: busy counts
+ // too, once it was seen starting.
+ let started=false;
  let d=await api('/conversations/'+id+'/'+kind,{method:'POST',body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
  while(current()){
   update(d);
   if(['error','stopped','awaiting-workspace','awaiting-confirmation'].includes(d.phase))throw new Error(d.lastError||ct('Agent 尚未就緒，請稍後重新確認。'));
-  if(d.phase==='ready'&&d.connected&&!d.pendingRotation&&!d.compacting)return d;
+  if(d.phase==='starting')started=true;
+  if((d.phase==='ready'||started&&d.phase==='busy')&&d.connected&&!d.pendingRotation&&!d.compacting)return d;
   if(Date.now()>=until)throw new Error(ct('操作等待逾時，請查看此 Agent 狀態後再操作。'));
   await new Promise(resolve=>setTimeout(resolve,700));
   if(!current())return null;
