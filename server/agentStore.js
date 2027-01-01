@@ -1128,11 +1128,21 @@ function closeStoppedTurn(c,g,now=Date.now()){
  if(!last)return false;
  const at=transcript.stoppedAtPrompt(stateRoot,c);
  if(!at||now-at<TERMINAL_STOP_MS||!(last<at))return false;
- // One lost on the way goes back in line first (resendUnreceived); the rest is closed after that.
- const waits=handed.filter(m=>m.transcriptMark&&!m.deliveryResent&&!m.quietCheck&&now-Date.parse(m.deliveredAt)<2*DELIVERY_CHECK_MS);
- if(waits.length&&transcript.unreceived(stateRoot,c,waits.map(m=>({id:m.id,mark:m.transcriptMark}))).size)return false;
+ // Each one handed over is told apart by what Claude Code wrote since (transcript.unreceived), not by
+ // which of this and the delivery check comes first. One that certainly never arrived goes back in
+ // line, once, as the delivery check puts it back and within the time that check looks back
+ // (resendUnreceived), and goes next; handed over less than DELIVERY_CHECK_MS ago it may still be on
+ // its way, and is looked at again at a later poll. One that arrived, one sent again before, one
+ // from longer ago, and one of which this cannot be told are closed with the turn and never sent again.
+ const open=handed.filter(m=>m.transcriptMark&&!m.deliveryResent&&!m.quietCheck&&now-Date.parse(m.deliveredAt)<DELIVERY_CHECK_WITHIN_MS);
+ const lost=open.length?transcript.unreceived(stateRoot,c,open.map(m=>({id:m.id,mark:m.transcriptMark}))):new Set();
+ if(open.some(m=>lost.has(m.id)&&now-Date.parse(m.deliveredAt)<DELIVERY_CHECK_MS))return false;
  permissions.cancel(g);wakeScope(c,g);delete g.turnOpen;
- for(const m of handed)m.delivery='interrupted';
+ for(const m of handed){
+  if(!lost.has(m.id)){m.delivery='interrupted';continue;}
+  monitor.event('delivery-lost',c,g,{message:m.id,how:'not in the transcript when the turn was stopped',handedAgoS:Math.round((now-Date.parse(m.deliveredAt))/1000)});
+  unhand(c,g,m);m.deliveryResent=true;
+ }
  g.phase='ready';
  if(!c.messages.some(m=>m.delivery==='queued'))g.lastError=FAILURE_TEXT.stopped[textLang(ownerLanguage(c.owner))];
  save(c);return true;
