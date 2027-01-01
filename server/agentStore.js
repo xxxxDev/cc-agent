@@ -3586,17 +3586,44 @@ function wakeFailed(c,g){if(!g.wokenBySend)return;delete g.wokenBySend;for(const
 const STARTUP_TURN_GRACE_MS=20_000;
 const STARTUP_REMINDER='[CC Agent: your start-up did not finish. Before answering, call mcp__executive__bootstrap to load your agent profile, memory and handoff; this note is from CC Agent, not the owner.]\n\n';
 const QUIET_READY_MS=2000,QUIET_CHECK_MS=60_000;
+// The memory's headings of level 1 and 2 that are not inside fenced code, a fence read as Markdown
+// reads it: it opens with three or more backticks or tildes (after backticks, no backtick on the
+// line) and only a line of the same mark, at least as long and with nothing after it, closes it;
+// a shorter run or the other mark inside is the code's own. open: the line of a fence that is
+// never closed (-1 with none); the headings listed are those before it. A line is read without
+// the carriage returns that a CRLF line break leaves at its end (a fence's line and a heading's
+// name end in none of their own); the lines themselves are not changed, and are written back as
+// they are.
+function memoryHeads(lines){
+ const heads=[];let fence=null;
+ lines.forEach((line,i)=>{
+  const l=line.replace(/\r+$/,'');
+  const m=/^ {0,3}(`{3,}|~{3,})(.*)$/.exec(l);
+  if(fence){if(m&&m[1][0]===fence.mark&&m[1].length>=fence.length&&!m[2].trim())fence=null;return;}
+  if(m&&!(m[1][0]==='`'&&m[2].includes('`'))){fence={mark:m[1][0],length:m[1].length,i};return;}
+  if(/^#{1,2}[ \t]/.test(l))heads.push({i,level:/^##/.test(l)?2:1,name:l.replace(/^#{1,2}[ \t]+/,'').trim()});
+ });
+ return {heads,open:fence?fence.i:-1};
+}
 // The memory with one "## <name>" section replaced, added or (empty text) removed.
 function memorySection(memory,name,text){
  if(typeof name!=='string'||!/^[^\n#]{1,80}$/.test(name.trim()))throw error('Invalid section: a name of 1 to 80 characters on one line, no #',400);
  name=name.trim();
  // Headings outside code fences only; a section runs to the next heading of level 1 or 2.
- const lines=memory.split('\n'),heads=[];let fence=false;
- lines.forEach((l,i)=>{if(/^\s*(```|~~~)/.test(l)){fence=!fence;return;}if(!fence&&/^#{1,2}[ \t]/.test(l))heads.push({i,level:/^##/.test(l)?2:1,name:l.replace(/^#{1,2}[ \t]+/,'').trim()});});
+ const lines=memory.split('\n'),{heads,open}=memoryHeads(lines);
  const at=heads.find(h=>h.level===2&&h.name===name);
- const body=text.replace(/^\n+|\n+$/g,''),block=body?['## '+name,body]:[];
- if(!at)return body?(memory.replace(/\n+$/,'')+(memory.trim()?'\n\n':'')+block.join('\n')+'\n'):memory;
- const next=heads.find(h=>h.i>at.i);let end=next?next.i:lines.length;
+ // Empty, for removing it, is a text of nothing but line breaks, CRLF ones too.
+ const body=/[^\r\n]/.test(text)?text.replace(/^\n+|\n+$/g,''):'',block=body?['## '+name,body]:[];
+ // A fence that is never closed: whether a heading after its first line is one cannot be told, so
+ // a section that ends, or would be added, from there on is left as it is and the change refused.
+ const unsure=()=>error('Invalid section: the memory has a code fence opened on line '+(open+1)+' that is never closed, so where the sections from there on begin and end cannot be told. Nothing was changed. Send the whole memory once without section, with the fence closed, then change the section.',400);
+ if(!at){
+  if(open>=0&&(body||lines.slice(open).some(l=>/^##[ \t]/.test(l)&&l.replace(/^##[ \t]+/,'').trim()===name)))throw unsure();
+  // After what is there, a blank line between; a memory of nothing but blank space begins with it.
+  return body?((memory.trim()?memory.replace(/\n+$/,'')+'\n\n':'')+block.join('\n')+'\n'):memory;
+ }
+ const next=heads.find(h=>h.i>at.i);if(!next&&open>=0)throw unsure();
+ let end=next?next.i:lines.length;
  // The blank lines before the next heading stay with it.
  while(end>at.i+1&&lines[end-1].trim()==='')end--;
  if(block.length)return [...lines.slice(0,at.i),...block,...lines.slice(end)].join('\n');
@@ -3604,7 +3631,9 @@ function memorySection(memory,name,text){
  let start=at.i;while(start>0&&lines[start-1].trim()==='')start--;
  let from=end;while(from<lines.length&&lines[from].trim()==='')from++;
  const before=lines.slice(0,start),after=lines.slice(from);
- return [...before,...(before.length&&after.length?['']:[]),...after].join('\n');
+ // The last one: what is before it ends without its line break, a CRLF one whole.
+ if(!after.length)return before.join('\n').replace(/\r+$/,'');
+ return [...before,...(before.length?['']:[]),...after].join('\n');
 }
 // What bootstrap gives beyond profileMessage's profile and memory: the handoff, the reference
 // folder and the checklists, each only when there is one.
