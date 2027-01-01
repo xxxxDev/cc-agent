@@ -1029,6 +1029,31 @@ function interrupt(c) {
  g.lastError=FAILURE_TEXT.stopped[textLang(ownerLanguage(c.owner))];
  save(c);
 }
+// A turn stopped in the terminal itself: No chosen in a permission menu (from its card in the chat
+// too), or Esc pressed there. No Stop hook follows and interrupt() was not used, so the agent stayed
+// busy for good and the next message waited in line. Known by what
+// Claude Code wrote: closed as interrupt() does once everything handed over came before the
+// stop, but what is still in line stays there and goes next.
+const TERMINAL_STOP_MS=1500;
+function closeStoppedTurn(c,g,now=Date.now()){
+ if(c.mode!=='claude'||g.phase!=='busy'||!g.ready||g.compacting||g.manualCompact)return false;
+ if(!g.turnOpen)return false;
+ // By when the last thing was handed over, answered or not: a turn whose message was answered
+ // already, stopped in a later tool, stays open just the same.
+ const mine=c.messages.filter(m=>m.role==='user'&&m.generation===c.generation&&m.deliveredAt),handed=mine.filter(m=>m.delivery==='delivered');
+ const aside=handedAside.get(c.id),last=Math.max(0,...mine.map(m=>Date.parse(m.deliveredAt)),aside?.gen===g.number?aside.at:0);
+ if(!last)return false;
+ const at=transcript.stoppedAtPrompt(stateRoot,c);
+ if(!at||now-at<TERMINAL_STOP_MS||!(last<at))return false;
+ // One lost on the way goes back in line first (resendUnreceived); the rest is closed after that.
+ const waits=handed.filter(m=>m.transcriptMark&&!m.deliveryResent&&!m.quietCheck&&now-Date.parse(m.deliveredAt)<2*DELIVERY_CHECK_MS);
+ if(waits.length&&transcript.unreceived(stateRoot,c,waits.map(m=>({id:m.id,mark:m.transcriptMark}))).size)return false;
+ permissions.cancel(g);wakeScope(c,g);delete g.turnOpen;
+ for(const m of handed)m.delivery='interrupted';
+ g.phase='ready';
+ if(!c.messages.some(m=>m.delivery==='queued'))g.lastError=FAILURE_TEXT.stopped[textLang(ownerLanguage(c.owner))];
+ save(c);return true;
+}
 // ── Peer link (docs/PEER-LINK.md) ──
 // Agents on another CC Agent install, paired in Settings (server/peerLink.js). An agent
 // takes part only when an admin opened it in Agent Profile and ticked which agents of
@@ -3609,6 +3634,7 @@ function bridge(c,action,data={}) {
    if(!g.quietReadyAt)g.quietReadyAt=Date.now();
    else if(Date.now()-g.quietReadyAt>=QUIET_READY_MS){try{markReady(c,g);save(c);}catch(e){console.error(`quiet start for ${c.id}: ${e.message}`);}}
   }
+  try{closeStoppedTurn(c,g);}catch(e){console.error(`stopped turn for ${c.id}: ${e.message}`);}
   const verdicts=permissions.deliveries(g);if(verdicts.length)return {permissions:verdicts};
   if(startUnheard(c,g))return {rotate:c.pendingRotation};
   // A report's question, into the turn still running (askExplain): no bubble, no delivery mark.

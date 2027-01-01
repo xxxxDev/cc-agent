@@ -147,6 +147,7 @@ const blank = () => ({
   askedAt: 0,
   work: null,
   workOver: null,
+  stopped: null,  // the last interruption Claude Code wrote: {at, pos}
   chatOver: null,
   startup: false,
   cleared: false,
@@ -331,7 +332,7 @@ function trackTurn(state, record, pos) {
     else return ONLY_A_NOTE.test(content[0].text.trimStart());
   } else if (Array.isArray(content) && content.some(b => b?.type === 'text' && typeof b.text === 'string' && b.text.startsWith(INTERRUPTED))) {
     state.turnOpen = false; state.stopBlocked = false;
-    if (!record.isSidechain) workEnds(state, record, pos, false);
+    if (!record.isSidechain) { state.stopped = {at: Date.parse(record.timestamp || '') || 0, pos}; workEnds(state, record, pos, false); }
   } else if (Array.isArray(content) && record.isMeta && content.length && content.every(b => b?.type === 'text' && typeof b.text === 'string' && ONLY_A_NOTE.test(b.text.trimStart()))) return true;
   else if (Array.isArray(content) && terminalTurns.work(record)) prompted(state, record, true, pos);  // typed with a picture
 }
@@ -381,7 +382,8 @@ function trackQueue(state, record) {
   if (record.type !== 'queue-operation') return;
   const id = typeof record.content === 'string' ? CHANNEL_OPEN.exec(unpasted(record.content))?.[1] || null : null;
   if (record.operation === 'enqueue') { state.queue.push(id); if (id) state.enqueued.add(id); }
-  else if (record.operation === 'dequeue') state.queue.shift();
+  // Taken up at the input line: Claude goes on, though its prompt is written a moment later.
+  else if (record.operation === 'dequeue') { state.queue.shift(); state.stopped = null; }
   else if (record.operation === 'remove') { const at = state.queue.indexOf(id); if (at >= 0) state.queue.splice(at, 1); }
 }
 
@@ -1452,6 +1454,12 @@ function failedBetween(stateRoot, conversation, {mark, after, until}) {
   const r = currentRun(stateRoot, conversation), state = r && r !== LATER ? r.state : null;
   return !!state && placed(state, mark) && state.errors.some(e => e.asked > mark && e.at > after && e.at <= until);
 }
+// When the turn was interrupted in the terminal and Claude Code now sits at its input line, or 0:
+// nothing asked since, no tool running, and nothing handed over still waiting to be taken up.
+function stoppedAtPrompt(stateRoot, conversation) {
+  const r = currentRun(stateRoot, conversation), state = r && r !== LATER ? r.state : null;
+  return state?.stopped && !state.turnOpen && state.stopped.pos > state.asked && !state.running.size && !state.queue.length ? state.stopped.at : 0;
+}
 // Whether anything was asked in the transcript after that time.
 function askedSince(stateRoot, conversation, at) {
   const r = currentRun(stateRoot, conversation);
@@ -1772,4 +1780,4 @@ function sentToAgentsSince(stateRoot, conversation, mark) {
   return {to: [...new Set(to)], mark: now};
 }
 
-module.exports = {sentToAgentsSince, sessionFileExists, transcriptMark, markHolds, unreceived, terminalEvents, workStopped, failedBetween, askedSince, inStartup, movedOn, mayHaveLeft, resetIsOwn, typedSettings, turnEndedSince, workedSince, subagents, lastCompaction, usage, progress, currentWork, quotaReset, waiting, skills, connectors, relays, segment, history, messageCost, priceOf, PRICES, WEB_SEARCH_USD};
+module.exports = {stoppedAtPrompt, sentToAgentsSince, sessionFileExists, transcriptMark, markHolds, unreceived, terminalEvents, workStopped, failedBetween, askedSince, inStartup, movedOn, mayHaveLeft, resetIsOwn, typedSettings, turnEndedSince, workedSince, subagents, lastCompaction, usage, progress, currentWork, quotaReset, waiting, skills, connectors, relays, segment, history, messageCost, priceOf, PRICES, WEB_SEARCH_USD};
