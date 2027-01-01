@@ -3,6 +3,22 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <!-- The theme's class before the styles and the first paint. The stylesheet's own default is
+         light, and an iPhone takes the status bar's colour from the first page it draws and keeps
+         it: with this script further down, a dark app could open under a light status bar. -->
+    <script>
+      (() => {
+        let theme = document.documentElement.dataset.defaultTheme === 'light' ? 'light' : 'dark';
+        try {
+          const saved = localStorage.getItem('cc-agent-theme');
+          if (saved === 'light' || saved === 'dark') theme = saved;
+        } catch (error) {
+          /* Storage is optional; dark remains the compatibility default. */
+        }
+        document.documentElement.classList.add('ios', theme);
+        document.documentElement.dataset.theme = theme;
+      })();
+    </script>
     <meta name="theme-color" content="#121212" />
     <meta name="format-detection" content="telephone=no" />
     <meta name="msapplication-tap-highlight" content="no" />
@@ -51,19 +67,6 @@
     <div id="app" class="cc-app">
       <div class="app-boot"><div class="app-boot__spinner"></div></div>
     </div>
-    <script>
-      (() => {
-        let theme = document.documentElement.dataset.defaultTheme === 'light' ? 'light' : 'dark';
-        try {
-          const saved = localStorage.getItem('cc-agent-theme');
-          if (saved === 'light' || saved === 'dark') theme = saved;
-        } catch (error) {
-          /* Storage is optional; dark remains the compatibility default. */
-        }
-        document.documentElement.classList.add('ios', theme);
-        document.documentElement.dataset.theme = theme;
-      })();
-    </script>
     <script>
       // An installed app on a phone can stay on this spinner when the page arrives but the
       // app's script never runs, until the app is closed and opened again. The start page
